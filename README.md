@@ -1,94 +1,251 @@
-# Codex Remote for Android
+# Custom Codex
 
-Local development and builds now run from this checkout; production remains
-on `nulltogeek@192.168.1.7`. See [local build and deployment](docs/local-development.md).
+**A self-hosted Android client for OpenAI Codex.** Chat with Codex, work with
+projects, answer approvals, and browse files from your phone while the Codex
+runtime runs on your Linux server.
 
-Version **0.10.1** previews images and offers Open/Save for files in Codex replies. Sending skips full history downloads; Stop stays responsive during background loading. See [chat outputs and controls](docs/chat-outputs-and-controls.md).
+Custom Codex combines a native Kotlin/Jetpack Compose app with a Node.js
+HTTP/WebSocket bridge to Codex's `app-server`. It is an independent community
+project, not an official OpenAI application. You supply the server, a compatible
+Codex installation, and your own model-provider access.
 
-Version **0.10.0** adds project files: browse folders, search filenames, edit UTF-8 code and save on the server with stale-save checks. Phones use a dedicated editor; wider screens show folders beside it. See [project files and editor](docs/project-files.md).
+[MIT license](LICENSE) · [Getting started](#getting-started) ·
+[Build the Android app](#build-the-android-app) · [Contributing](#contributing)
 
-Version **0.9.4** lets administrators recreate deleted usernames as fresh accounts. Recreated accounts get a new identity and cannot inherit old chats, files, or phone caches. See [username reuse verification](docs/username-reuse-verification.md).
+## Features
 
-Version **0.9.3** fixes user-creation feedback and visibility: the form waits for confirmation, shows errors without closing, and adds confirmed accounts immediately. The toolbar refresh now loads users. See [creation verification](docs/user-creation-verification.md).
+- **Project-based chats:** project folders, orphaned chats, search, favorites,
+  rename, move, archive, restore, and confirmed deletion.
+- **A native workspace:** an adaptive sidebar, a compact phone layout, and
+  folders beside the editor on wider screens.
+- **Chat controls:** streaming responses, model and reasoning-effort selection,
+  Send/Stop controls, editable follow-up queues, and completion notifications.
+- **Interactive work:** approvals, suggested answers and typed input when Codex
+  asks questions, command activity, code formatting, and file diffs.
+- **Files and images:** uploads, image previews, and Open/Save actions for files
+  linked in Codex replies. Local chat downloads support files up to 8 MB.
+- **Project editing:** browse folders, search filenames, and edit UTF-8 files
+  up to 256 KB, with revision checks to prevent overwriting newer changes.
+- **Accounts:** password login, optional registration, administrator user
+  management, and separate Docker workspaces for non-admin users.
+- **Self-hosted updates:** signed APK update feeds with download integrity and
+  signing-certificate checks.
 
-Version **0.9.2** adds confirmed administrator user deletion. Codex questions support both suggested choices and typed answers; the blocking and asynchronous flows are verified in the emulator. See [account controls](docs/multi-user-android.md) and [answering questions](docs/interactive-questions.md).
+The current app version is **0.10.1**. See the [release notes](docs/release-notes/0.10.1.txt)
+and [chat outputs and controls](docs/chat-outputs-and-controls.md).
 
-Version **0.9.1** groups chats by project, keeps orphaned chats separate, and fixes the resting Delete background. These changes are included in 0.10.1, available through **Settings → App updates → Check for updates**. See [project-based navigation](docs/project-chat-navigation.md) and [updater publication](docs/in-app-updates.md).
+## How it works
 
-Version **0.9.0** adds the phase 1 desktop-style workspace: adaptive sidebar, pinned chats, project search, conversation actions, and a redesigned composer. See [phase 1 features, verification and installation](docs/phase1-desktop-interface.md).
-
-Version 0.8.0 source adds password signup, private per-user chats/projects/workspaces, administrator controls for `nulltogeek`, and a ChatGPT Android-inspired drawer and conversation layout. See the [Android account guide](docs/multi-user-android.md), [multi-user host setup and isolation](docs/multi-user-server.md), and [UI reference notes](docs/android-drawer-ui.md). Source changes require a bridge restart to activate; the existing published update assets are separate from the new build.
-
-A native Android 11+ client for a Codex app-server on your Linux machine. Supports chats, projects, streaming, model controls, approvals, terminal output and diffs, with formatted code, file/image attachments, coding/conversation modes, access presets, message queues with editing and reordering, message copy controls, a command activity heartbeat, favorites, archive/restore menu actions, drawer navigation, archived chat restore and confirmed deletion, task completion notifications, password changes, five color accents, optional screen transitions and in-app APK updates.
-
-## Host setup
-
-The deployed server runs inside the systemd desktop container at **192.168.1.7** on `emz-ops-work1`, under the `nulltogeek` user service `codex-remote.service`. It uses the container's existing `/home/nulltogeek/.codex` configuration and history, private Node.js **22.23.2**, and private Codex **0.167.0-alpha.3.2**. GNOME and the desktop app can be closed. The container and its WireGuard connection must remain available; the original local service is disabled.
-
-The APK keeps using **https://codex.geeksun.ir** over your private WireGuard network. Existing Nginx on `79.175.177.57` terminates HTTPS/WSS and forwards to `192.168.1.7:8787`. Sign in again as **nulltogeek** with your current app password: the existing account hash and uploads were preserved, while sessions were renewed by the move. The old initial-login reference is obsolete. The app encrypts its session using Android Keystore and does not store the password. Current in-app update assets are **0.10.1/code 40**, compatible with the 0.8.0/0.9.0/0.9.1/0.9.2/0.9.3/0.9.4 signing key; 0.7.24 needs a one-time reinstall because its key differs. The target retains its own saved chats; this deployment does not import the prepared filmapp queue or enable recurring sync.
-
-Read [task completion notifications](docs/task-notifications.md), [the message queue guide](docs/message-queue.md), [the chat display and Archived section guide](docs/chat-display.md), [favorites, swipe archive and password changes](docs/mobile-0.7.0.md), [the 0.6.0 chat loading guide](docs/mobile-0.6.0.md), [the compact 0.5.0 layout guide](docs/mobile-0.5.0.md), [in-app updates](docs/in-app-updates.md), [the 0.3.0 feature guide](docs/mobile-0.3.0.md), [username/password login](docs/username-password-login.md) and [the deployed WireGuard setup and recovery guide](docs/local-wireguard-deployment.md) first. [Standalone runtime details](docs/standalone-server.md) cover installation on another host. Node.js 22.13+ is required. The historical desktop-sharing launcher still uses the earlier token protocol described in [the desktop runbook](docs/runbook.md).
-
-The administrator's standalone runtime and ordinary desktop processes share saved configuration/history, while each owns its running turns and approvals. Regular user accounts have separate container runtimes and saved data. Use the server's connected clients to control work started on the server.
-
-For **already has an active writer** errors, 0.7.1 offers **Continue in a new chat**
-to copy saved history and your draft for review before sending. See
-[desktop-owned chat recovery](docs/mobile-0.7.1.md).
-
-## Android build
-
-JDK 17 and Android SDK platform 35/build-tools 35 are required. With an existing SDK, configure `ANDROID_HOME` or a local `local.properties` file. To install a checksum-verified SDK into this repository's ignored download directory:
-
-```bash
-python3 scripts/install-android-sdk.py
-./scripts/build-android.sh
+```text
+Android app ── HTTPS / WebSocket ── Node.js bridge ── stdio ── Codex app-server
+                                         │
+                                         └── Per-user Docker runtimes
 ```
 
-Where Google's normal download host is unavailable, this build-local option uses Google's alternate distribution CDN:
+The Linux server owns running work, files, and saved chat history. The phone
+connects to that server; the desktop application does not need to remain open.
+The administrator uses the server's configured Codex home. Other accounts get
+separate workspaces and runtimes with a host-side model-provider gateway.
+
+This is a Codex client, not a connection to your ChatGPT cloud chat history.
+Models come from the server's Codex configuration and available provider models.
+A subscription or model visible in another application does not itself configure
+access for this server.
+
+## Getting started
+
+### Requirements
+
+| Component | Requirement |
+| --- | --- |
+| Phone | Android 11 / API 30 or newer |
+| Server | Linux, Node.js 22.13+, Python 3, and a compatible Codex CLI |
+| Multi-user workspaces | Docker and a glibc-compatible native Linux Codex binary |
+| Android build | JDK 17, Android SDK platform 35, build-tools 35.0.0 |
+| Remote connection | HTTPS/WSS, normally through a private VPN and TLS proxy |
+
+The existing deployment has been verified with Codex
+`0.167.0-alpha.3.2`; local integration checks also used
+`0.169.0-alpha.11.1`. Codex's app-server protocol evolves, so verify compatibility
+when choosing another version. Codex and its runtime are installed separately
+and are not distributed by this repository.
+
+### 1. Start the backend
+
+Install and configure [Codex](https://github.com/openai/codex) on your server,
+including the authentication or provider settings you intend to use. Then:
 
 ```bash
-CODEX_GOOGLE_CDN=1 ./scripts/build-android.sh
+git clone https://github.com/nulltogeek/custom-codex.git
+cd custom-codex
+npm ci
+
+# Replace this with your compatible Codex executable.
+export CODEX_REAL_CLI_PATH="/absolute/path/to/codex"
+# Optional: select a different, private Codex configuration/history directory.
+export CODEX_HOME="$HOME/.codex"
+
+./scripts/run-server.sh
 ```
 
-For SDK downloads, the optional proxy is configured only for that invocation:
+The bridge listens on `127.0.0.1:8787` by default. It prints the location of a
+private initial-login file, not the password. Read that file locally to obtain
+your first app login. The phone's login is separate from Codex's provider
+credentials. Existing account records are preserved across starts, but a server
+restart invalidates phone sessions.
+
+Check the listener in another terminal:
 
 ```bash
-CODEX_DOWNLOAD_PROXY=http://localhost:8080 python3 scripts/install-android-sdk.py
+curl --fail http://127.0.0.1:8787/healthz
 ```
 
-For Gradle downloads using the HTTP proxy, pass JVM proxy properties with `JAVA_OPTS` and `GRADLE_OPTS` for that build invocation; do not change your global Gradle configuration. Never use the download proxy as the phone's backend address.
+For a Linux user service, inspect and install the generated unit:
 
-The build script produces `artifacts/codex-remote-debug.apk`, `artifacts/codex-remote-release.apk` and checksums. Both are personal sideload builds signed with the local Android development key; use your own private signing key before publishing. Debug additionally permits local HTTP for USB/emulator testing; release requires HTTPS. Use `adb reverse tcp:8787 tcp:8787` with the debug APK and `http://127.0.0.1:8787` for USB testing.
+```bash
+./scripts/install-user-service.sh --print
+./scripts/install-user-service.sh
+systemctl --user daemon-reload
+systemctl --user enable --now codex-remote.service
+```
+
+Run the installer in the shell where you set `CODEX_REAL_CLI_PATH` and
+`CODEX_HOME`. It refuses to overwrite an existing unit. Provider credentials
+needed through environment variables must also be configured privately for
+the service; they are not automatically copied from your shell.
+
+See [standalone server details](docs/standalone-server.md) for runtime ownership,
+configuration, authentication, and recovery.
+
+### 2. Connect your phone
+
+Make the loopback listener reachable through your own private HTTPS endpoint.
+For example, with Tailscale configured on both devices:
+
+```bash
+./scripts/serve-private.sh
+```
+
+This uses Tailscale Serve within your tailnet. Enter the resulting HTTPS URL
+in the app (replace any prefilled address) and sign in with your bridge account. A private VPN with an HTTPS
+reverse proxy is another option. Release APKs require HTTPS.
+
+For local debug testing over an authorized USB connection:
+
+```bash
+adb reverse tcp:8787 tcp:8787
+```
+
+Use the **debug** APK and `http://127.0.0.1:8787`. This local HTTP exception is
+not enabled in release builds.
+
+### 3. Enable additional users, if needed
+
+The administrator can create users or manage registration in the app.
+Before other accounts start their workspaces:
+
+```bash
+docker pull python:3.12.14-slim-bookworm
+```
+
+Docker must be available to the server account. Non-admin runtimes require the
+native Codex binary and a configured shared HTTPS model provider with an API key;
+owner-only login configuration is not necessarily sufficient for this gateway.
+See [multi-user server setup](docs/multi-user-server.md).
+
+Non-admin containers have **no general network access**. Their model requests
+use the provider gateway, but shell commands cannot download dependencies or
+reach the host network. The administrator's runtime can execute commands on
+the host under its Linux account, so protect administrator access accordingly.
+
+## Build the Android app
+
+The Gradle wrapper is included. Install JDK 17 and Android SDK 35, then configure
+your local paths in a Bash shell:
+
+```bash
+export JAVA_HOME="/absolute/path/to/jdk-17"
+export ANDROID_HOME="/absolute/path/to/android-sdk"
+export CODEX_GOOGLE_CDN=0
+source scripts/local-env.sh
+
+# First clone only: create your own development signing key if none exists.
+mkdir -p .private/android
+if [ ! -f "$CODEX_ANDROID_KEYSTORE" ]; then
+  "$JAVA_HOME/bin/keytool" -genkeypair \
+    -keystore "$CODEX_ANDROID_KEYSTORE" -storepass android \
+    -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+    -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+fi
+
+./scripts/build-local.sh
+```
+
+The script runs backend checks and tests, Android unit tests and lint, builds
+signed debug/release APKs, and stages the local update feed. Outputs include:
+
+- `artifacts/codex-remote-debug.apk`
+- `artifacts/codex-remote-release.apk`
+- `artifacts/SHA256SUMS`
+- `artifacts/updates/`
+
+This builds and stages locally; it does not deploy a server or publish APKs.
+The optional [SDK installer](scripts/install-android-sdk.py) installs verified
+SDK tools under `.downloads/`. Set `CODEX_GOOGLE_CDN=1` if you need Google's
+alternate Maven CDN.
+
+Both variants currently use the development signing configuration for
+sideloading. Configure your own private release signing setup before distributing
+a production build. Keep that signing key across releases: a differently signed
+APK cannot update an installed copy in place. Signing keys, credentials, caches,
+and build outputs must remain outside version control.
+
+The deployment helpers `deploy-backend.sh` and `deploy-app-updates.sh` currently
+target the maintainer's environment. **Adapt and inspect them before using them
+for your own server.** Historical deployment documents also contain
+maintainer-specific paths and addresses; they are not shared public endpoints.
+
+## Development and contributing
+
+Issues and pull requests are welcome at
+[nulltogeek/custom-codex](https://github.com/nulltogeek/custom-codex).
+Start from `main`, keep changes focused, and describe the problem, resulting
+behavior, and checks you ran. Do not include credentials, account records,
+private chat history, or signing keys in reports or commits.
+
+```text
+app/        Native Android app and Android tests
+bridge/     HTTP/WebSocket adapter, account isolation, and Node.js tests
+scripts/    Build, verification, and deployment helpers
+docs/       Feature guides, architecture, release notes, and verification records
+```
+
+Use `./scripts/build-local.sh` for the full local checks. Changes to the runtime
+protocol or account isolation may also need the disposable integration fixtures
+in `scripts/verify-multiuser-*.mjs`; those require Codex and Docker. Read the
+fixtures before running them and select your own runtime path. Do not run live
+verification or restart a production backend while users have active work.
+
+By contributing, you agree to license your contributions under this project's
+MIT license. Preserve existing third-party attribution and license notices.
 
 ## Documentation
 
 - [Architecture and compatibility](docs/architecture.md)
-- [Implementation checklist](docs/implementation-plan.md)
-- [Setup and recovery](docs/runbook.md)
-- [In-app updates and current verification](docs/in-app-updates.md)
-- [Composer/rendering improvements](docs/mobile-0.3.0.md)
-- [Final replies, final changes and tappable image previews](docs/chat-display.md)
-- [Scroll loading, collapsible output and attachment previews](docs/mobile-0.6.0.md)
-- [Chats list pagination and refresh recovery](docs/mobile-0.7.3.md)
-- [Pull down to refresh Chats and Projects](docs/mobile-0.7.4.md)
-- [Compact chat, projects and composer](docs/mobile-0.5.0.md)
-- [Earlier verification results](docs/verification.md)
+- [Standalone server](docs/standalone-server.md)
+- [Multi-user accounts and isolation](docs/multi-user-server.md)
+- [Project navigation](docs/project-chat-navigation.md)
+- [Project files and editor](docs/project-files.md)
+- [Interactive questions and typed answers](docs/interactive-questions.md)
+- [Message queue](docs/message-queue.md)
+- [Images, files, and responsive controls](docs/chat-outputs-and-controls.md)
+- [Completion notifications](docs/task-notifications.md)
+- [APK update protocol](docs/in-app-updates.md)
+- [Release notes](docs/release-notes/)
 
-The APK is built and signed for personal sideloading. The deployed HTTPS/WSS path, authentication, reconnect, model discovery and complete local inventory have been verified with two phone-protocol clients. The expired provider credential was replaced on October 11, 2026; real model streaming and a follow-up now pass through the deployed domain. See [provider recovery and verification](docs/local-wireguard-deployment.md#provider-authentication-repaired-on-october-11-2026). The physical-phone retry remains unverified, and the earlier software-emulator benchmark missed the 95% frame-budget target. See the verification report for exact evidence.
+## License
 
-No cloud-chat integration or automatic prompt retries are included. Rerun protocol checks after Codex upgrades. Credentials, signing keys, build outputs and local runtime data are excluded from version control; retain the signing key and publish APKs separately as described in the update guide.
-
-For selected files/images missing after the Android picker, update to 0.7.2.
-See [picker recovery and visible upload status](docs/mobile-0.7.2.md).
-
-The navigation drawer contains Chats, Archived, Projects and Settings, plus Manage users for the administrator. Archived chats offer
-Restore and confirmed Delete; update and restart the host bridge to allow deletion.
-Use a chat's three-dot menu to rename it or [move it into a project](docs/moving-chats.md).
-Enable completion alerts in Settings; see [task notifications](docs/task-notifications.md)
-for background monitoring and Android limits.
-
-Chat rows are compact: swipe right to archive/restore and swipe left to delete an archived chat, with confirmation.
-
-Interactive questions support choices and typed answers during work; see [answering questions](docs/interactive-questions.md).
-
-Code highlighting, response typography and Enter-to-send are described in [response formatting](docs/response-formatting.md).
+Original Custom Codex code and documentation are available under the
+[MIT License](LICENSE). Third-party components retain their own licenses;
+see [third-party notices](THIRD_PARTY_NOTICES.md). The license does not grant
+access to OpenAI services or change the terms of separately installed software.

@@ -19,5 +19,11 @@
   },
   "dependencies": {
     "ws": "8.22.0"
+  },
+  "license": "MIT",
+  "description": "Self-hosted Android client and HTTP/WebSocket bridge for Codex app-server",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nulltogeek/custom-codex.git"
   }
 }

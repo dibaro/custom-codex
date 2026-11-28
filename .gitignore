@@ -9,3 +9,14 @@ local.properties
 .downloads/
 artifacts/
 .private/
+
+# Private local configuration and scratch work
+.env
+.env.*
+!.env.example
+.codex/
+work/
+*.pem
+*.key
+*.p12
+*.pfx

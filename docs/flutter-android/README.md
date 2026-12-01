@@ -1,20 +1,23 @@
-# Flutter migration for Android
+# Flutter migration for Android and web
 
-Port the Kotlin client in `app/` to a sibling `flutter_client/` app. Keep the Node.js bridge, server-owned chat history, Docker isolation, and HTTP/WebSocket contracts. Use the Kotlin client as the reference for each milestone. This is the implementation plan for the port.
+Build one Flutter client in `flutter_client/` for Android phones and web browsers. Both clients connect to the existing Node.js bridge and open the same server-side chats and projects. Share the Dart models, Riverpod screen state, and widgets. Give each platform its own session transport, file picker, download handler, and local storage adapter.
 
 | Milestone | Work | Acceptance check |
 | --- | --- | --- |
-| 1. Read-only APK | Create an Android-only Flutter project. Use a distinct development application ID, a Dart transport layer, Riverpod for screen state, and Android Keystore-backed session storage. | Install alongside Kotlin on Android 11+. Sign in with a test account, open a project chat, and see unassigned chats in their own section. |
-| 2. First writable APK | Implement server model selection, streaming, Send, Stop, approvals, typed answers, and linked image/file cards. | On one device, complete a turn, interrupt a second one, answer a question, preview an image, and save a file. |
-| 3. Recovery | Persist drafts and the outbound queue in account-scoped SQLite transactions. Reconcile history and outstanding approvals on reconnect. | Drop the socket after Send and before its acknowledgement. Reopen the chat and confirm it contains one copy. Restart with a paused queue and switch accounts. |
-| 4. Daily use | Port uploads, queue editing, project editor, admin controls, Android notifications and the APK updater. | Exercise these flows on the same fixtures as Kotlin. Check that the editor rejects a stale save and that the updater rejects a mismatched signer. |
-| 5. Production upgrade | Rehearse a signed Android update from 0.10.1 on a disposable device. Integrate Flutter artifacts into the existing local build and update-feed tooling. | Pass the [upgrade rehearsal](upgrade.md), then publish the locally built APK to the existing server when releasing. |
+| 1. Sign in and read | Build a development APK and a web build served with the bridge over HTTPS. Implement Android bearer authentication and the proposed browser session flow in the [protocol map](protocol.md). | Sign in to the same test account on Android 11+ and in a desktop browser. Open the same saved chat and verify project grouping and orphaned chats. Refresh the browser and reopen the app. |
+| 2. First working chat | Implement model selection, streaming, Send, Stop, approvals, typed answers, and linked image/file cards. | Start a turn on Android and observe it in the browser. From the browser, stop a running turn and answer a question. Exercise the reverse direction, preview an image, and save a file on both platforms. |
+| 3. Recovery | Use account-scoped SQLite on Android and IndexedDB on web for drafts and queued work. Coordinate queue dispatch across tabs. | Disconnect after Send and before acknowledgement. Reconnect and verify one message. Open two browser tabs with a queued item and confirm one dispatch. Switch accounts and check draft isolation. |
+| 4. Daily use | Port uploads, project editing, queue editing, and admin controls to both. Port Android notifications and the APK updater to the phone. | Upload from each platform, check stale-save rejection across clients, and test the Android updater's signer check. |
+| 5. Release | Build both artifacts locally. Rehearse the [Android upgrade](upgrade.md). Stage the web build behind the HTTPS proxy on the deployment host alongside the API and WebSocket routes. | Install over Kotlin 0.10.1 with a draft and paused queue. Open the staged web URL in a fresh browser, sign in, complete a turn, and reload. Publish the verified web assets and APK feed. |
 
-Start milestone 1 from the repository root with a local Flutter SDK. Set the Android minimum SDK to 30 and keep the development package distinct from both Kotlin variants.
+Start from the repository root with a local Flutter SDK. Set Android minimum SDK to 30 and use a development application ID distinct from both Kotlin variants.
 
 ```bash
 flutter doctor -v
-flutter create --platforms=android --org dev.nulltogeek --project-name codexremote_flutter flutter_client
+flutter create --platforms=android,web --org dev.nulltogeek --project-name codexremote_flutter flutter_client
+cd flutter_client
+flutter build apk --debug
+flutter build web
 ```
 
 [Protocol map](protocol.md) · [Android upgrade rehearsal](upgrade.md) · [Copyable Codex prompts](prompts.md)

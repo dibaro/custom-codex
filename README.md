@@ -231,7 +231,7 @@ MIT license. Preserve existing third-party attribution and license notices.
 
 ## Documentation
 
-- [Android Flutter migration plan](docs/flutter-android/README.md)
+- [Android and web Flutter migration plan](docs/flutter-android/README.md)
 - [Architecture and compatibility](docs/architecture.md)
 - [Standalone server](docs/standalone-server.md)
 - [Multi-user accounts and isolation](docs/multi-user-server.md)

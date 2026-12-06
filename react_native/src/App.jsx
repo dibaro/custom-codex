@@ -160,14 +160,14 @@ function Workspace({ s, request, act, report }) {
     }
     G(to);
   }
-  function open(chat) {
+  function open(chat, inboxSerial) {
     restore.current = false;
     cancelSearch();
     stamp.current++;
     D(false);
     M(null);
     G("Conversation");
-    act("open", { id: chat.id });
+    act("open", { id: chat.id, ...(inboxSerial && {inboxSerial}) });
   }
   function back() {
     if (menu) {
@@ -346,14 +346,36 @@ function Workspace({ s, request, act, report }) {
         refreshControl={
           page !== "Settings" ? (
             <RefreshControl
-              refreshing={page === "Projects" ? s.loadingProjects : s.listing}
-              onRefresh={() => act("refresh")}
+              refreshing={page === "Inbox" ? !!s.inboxLoading : page === "Projects" ? s.loadingProjects : s.listing}
+              onRefresh={() => act(page === "Inbox" ? "inbox" : "refresh")}
             />
           ) : undefined
         }
         contentContainerStyle={{ padding: 18, gap: 12 }}
       >
-        {page === "Settings" ? (
+        {page === "Inbox" ? (
+          <>
+            {!!s.inboxError && <Label variant="error">{s.inboxError}</Label>}
+            {!!s.inboxError && <Button disabled={!s.connected} onPress={() => act("inbox")}>Retry</Button>}
+            {(s.inbox || []).map(item => {
+              const known = s.recent.find(chat => chat.id === item.id) || s.chats.find(chat => chat.id === item.id);
+              const name = item.title || known?.title || "Chat " + item.id.slice(0, 8);
+              const unread = !!item.unread;
+              return <Pressable key={item.id} accessibilityRole="button"
+                accessibilityLabel={name + (unread ? ", unread reply" : ", read reply")}
+                onPress={() => open(item, item.serial)} disabled={!s.connected}
+                style={({pressed}) => ({backgroundColor:pressed ? c.panel : c.surface, borderRadius:12,
+                  padding:14, gap:3})}>
+                <Label numberOfLines={2} style={{fontWeight:unread ? "700" : "400"}}>{name}</Label>
+                <Label variant="muted">{unread ? "Unread" : "Read"} · {new Date(item.time).toLocaleString()}</Label>
+              </Pressable>;
+            })}
+            {s.inboxLoading ? <LoadingMark label="Loading inbox" /> : s.inboxNext ?
+              <Button disabled={!s.connected} onPress={() => act("inbox", {more:true})}>Load older replies</Button> :
+              !s.inbox?.length && !s.inboxError && <Label variant="muted">{s.connected ?
+                "Chats appear here when Codex finishes a response." : "Connect to load your inbox."}</Label>}
+          </>
+        ) : page === "Settings" ? (
           <>
             <Card>
               <Label variant="heading">Account</Label>

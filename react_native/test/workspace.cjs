@@ -64,6 +64,7 @@ const assert = require("node:assert/strict");
   ] }];
   let wrongBoundary = true, editedTurns = 0;
   const calls = [];
+  const inboxItem = {id:"outside-recent", title:"Completed report", time:1700000000000, serial:12, unread:1};
   let peer, sequence = 0, reconnectGate, uploadGate, replayCompletion = false;
   const event = (method,params) => peer.send(JSON.stringify({type:'event',epoch:'test',sequence:++sequence,message:{method,params}}));
   await page.route("https://workspace.test/**", async (route) => {
@@ -173,6 +174,7 @@ const assert = require("node:assert/strict");
             epoch: "test",
             sequence: replayCompletion ? sequence + 1 : sequence,
             replayGap: !replayCompletion,
+            inbox:{items:[inboxItem], unread:inboxItem.unread, next:null},
             pendingRequests: [],
           },
           "model/list": { data: [
@@ -212,6 +214,12 @@ const assert = require("node:assert/strict");
       if (method === "bridge/subscribe" && replayCompletion) {
         replayCompletion = false;
         event("turn/completed", {threadId:"background-chat",turn:{id:"missed",status:"completed"}});
+      }
+      if (method === "bridge/readInbox") {
+        assert.equal(params.threadId, inboxItem.id);
+        assert.equal(params.serial, inboxItem.serial);
+        inboxItem.unread = 0;
+        event("bridge/inboxChanged", {item:inboxItem, unread:0});
       }
       if (method === 'turn/interrupt') {
         assert.deepEqual(params, {threadId:'new', turnId:'turn1'});
@@ -901,6 +909,13 @@ const assert = require("node:assert/strict");
     await button("Open navigation").click();
     await button("Settings").click();
     await page.waitForFunction(() => workspaceSnapshot.theme === 'binance' && workspaceSnapshot.motion === 'very fast' && workspaceSnapshot.responseSound === 'spark' && workspaceSnapshot.soundEnabled === false);
+    await button("Open navigation").click();
+    await button("Inbox (1)").click();
+    await button("Completed report, unread reply").click();
+    await page.waitForFunction(() => workspaceSnapshot.selected?.id === "outside-recent" && workspaceSnapshot.inboxUnread === 0);
+    await button("Open navigation").click();
+    await button("Inbox").click();
+    await button("Completed report, read reply").waitFor();
     advertised = "99.0.0";
     await page.reload();
     await page.getByText("Update available", {exact: true}).waitFor();

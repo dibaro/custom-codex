@@ -118,6 +118,11 @@ void emit() {
       'projects': s.projects,
       'projectId': s.projectId,
       'chats': s.visibleChats.map(summary).toList(),
+      'inbox': s.inbox,
+      'inboxUnread': s.inboxUnread,
+      'inboxNext': s.inboxNext != null,
+      'inboxLoading': s.inboxLoading,
+      'inboxError': s.inboxError,
       'recent': s.recentChats.take(10).map(summary).toList(),
       'selected': s.selected == null ? null : summary(s.selected!),
       'next': s.nextPage != null,
@@ -222,6 +227,7 @@ Future<Object?> execute(String operation, Json p) async {
     if (s.selected != null) s.selected!,
     ...s.chats,
     ...s.recentChats,
+    for (final item in s.inbox) {'id':item['id'], 'name':item['title']},
   ].firstWhere((c) => c['id'] == p['id']);
   Entry entry() =>
       s.timeline.entries[p['item']] ??
@@ -328,8 +334,16 @@ Future<Object?> execute(String operation, Json p) async {
       return await s.bridge.json('POST', '/v1/files', body: object(p['body']));
     case 'new':
       s.newChat();
+    case 'inbox':
+      await s.loadInbox(more: p['more'] == true);
     case 'open':
+      final id = p['id'];
+      final serial = p['inboxSerial'] ?? s.inbox.where((row) => row['id'] == id && row['unread'] == 1).firstOrNull?['serial'];
+      final api = s.bridge;
       await s.openChat(chat());
+      if (serial != null && s.signedIn && identical(s.bridge, api) && s.threadId == id && s.chatError == null && !s.reading) {
+        await s.call('bridge/readInbox', {'threadId':id, 'serial':serial});
+      }
     case 'pin':
       final c = chat();
       await s.setPinned(c, !s.isPinned(c));

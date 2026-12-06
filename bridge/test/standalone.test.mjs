@@ -139,3 +139,31 @@ test('standalone advertises password changes and reloads the changed account wit
     assert.equal((await attempt(nextPassword)).status, 200);
   } finally { await runtime.close(); }
 });
+
+test('inbox records successful turns while clients are away and synchronizes reading', async () => {
+  const options = settings();
+  let runtime = await startStandalone(options), first, second;
+  const complete = (id, status) => runtime.broker.receive({method:'turn/completed', params:{
+    threadId:'outside-recent', turn:{id, status},
+  }});
+  try {
+    complete('failed','failed'); complete('stopped','interrupted'); complete('done','completed');
+    first = await phone(runtime); second = await phone(runtime);
+    const page = await first.call('bridge/inbox');
+    assert.equal(page.unread, 1);
+    assert.equal(page.items.length, 1);
+    const {id, serial} = page.items[0];
+    await second.call('bridge/readInbox', {threadId:id, serial});
+    await until(() => first.events.some(e => e.method === 'bridge/inboxChanged' && e.params.unread === 0));
+    complete('done', 'completed');
+    assert.equal((await first.call('bridge/inbox')).unread, 0);
+    first.peer.close(); second.peer.close();
+    await runtime.close(); runtime = await startStandalone(options);
+    first = await phone(runtime);
+    const restored = await first.call('bridge/subscribe');
+    assert.equal(restored.inbox.items[0].id, id);
+    assert.equal(restored.inbox.unread, 0);
+    await first.call('thread/delete', {threadId:id});
+    assert.equal((await first.call('bridge/inbox')).items.length, 0);
+  } finally { first?.peer.close(); second?.peer.close(); await runtime.close(); }
+});

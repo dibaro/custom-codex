@@ -23,6 +23,12 @@ class ChatController extends ChangeNotifier {
   int _replayThrough = 0;
   final _notifiedTurns = <(String, String)>{};
   void Function()? onResponseCompleted;
+  List<Json> inbox = [];
+  int inboxUnread = 0;
+  int? inboxNext;
+  String? inboxError;
+  bool inboxLoading = false;
+  int _inboxRequest = 0;
   String _epoch = '';
   String _scope = '';
   Json? _restoreThread;
@@ -356,6 +362,7 @@ class ChatController extends ChangeNotifier {
     _historyEvents = null;
     timeline = Timeline();
     _notifiedTurns.clear();
+    _setInbox({});
     _scope = _epoch = search = draft = '';
     _restoreThread = null;
     _restoreSelection = null;
@@ -400,6 +407,7 @@ class ChatController extends ChangeNotifier {
         'loadCommandOutput': true,
       });
       if (_connection != connection || _disposed) return;
+      _setInbox(object(subscribed['inbox']));
       _replayThrough = (subscribed['sequence'] as int?) ?? 0;
       if (subscribed['replayGap'] == true) {
         _epoch = str(subscribed['epoch']);
@@ -537,6 +545,39 @@ class ChatController extends ChangeNotifier {
     return wasRunning != _runningTurns.containsKey(id);
   }
 
+  void _setInbox(Json page) {
+    _inboxRequest++;
+    inbox = rows(page['items']);
+    inboxNext = page['next'] as int?;
+    inboxUnread = page['unread'] as int? ?? 0;
+    inboxError = page['error'] as String?;
+    inboxLoading = false;
+  }
+
+  Future<void> loadInbox({bool more = false}) async {
+    if (!connected || inboxLoading || (more && inboxNext == null)) return;
+    final request = ++_inboxRequest, connection = _connection;
+    inboxLoading = true;
+    inboxError = null;
+    _change();
+    try {
+      final page = await call('bridge/inbox', {if (more) 'before': inboxNext});
+      if (request != _inboxRequest || connection != _connection) return;
+      if (more) {
+        final known = inbox.map((row) => row['id']).toSet();
+        inbox = [...inbox, ...rows(page['items']).where((row) => known.add(row['id']))];
+        inboxNext = page['next'] as int?;
+      } else {
+        _setInbox(page);
+      }
+    } catch (error) {
+      if (request == _inboxRequest) inboxError = _describe(error);
+    } finally {
+      if (request == _inboxRequest) inboxLoading = false;
+      _change();
+    }
+  }
+
   void _replacePending(List<Json> requests) {
     _pending.clear();
     for (final request in requests) {
@@ -552,6 +593,18 @@ class ChatController extends ChangeNotifier {
     _sequence = sequence;
     final message = object(frame['message']);
     final method = str(message['method']), params = object(message['params']);
+    if (method == 'bridge/inboxChanged') {
+      // The subscription page already includes mutations replayed after reconnecting.
+      if (connected && sequence > _replayThrough) {
+        final item = object(params['item']);
+        final id = params['removed'] ?? item['id'];
+        inbox = [if (item.isNotEmpty) item, ...inbox.where((row) => row['id'] != id)]
+          ..sort((a,b) => (b['serial'] as int).compareTo(a['serial'] as int));
+        inboxUnread = params['unread'] as int;
+        _change();
+      }
+      return;
+    }
     if (method == 'bridge/requestPending') {
       final requestId = str(params['requestId']);
       if (requestId.isNotEmpty) {

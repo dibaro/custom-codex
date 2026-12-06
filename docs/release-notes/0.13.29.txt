@@ -1,0 +1,1 @@
+Open Inbox in the sidebar for completed replies. Unread chats sync across web and Android, including responses that finish while you are away.

@@ -10,6 +10,7 @@ import { Transform } from 'node:stream';
 import { Broker, HUMAN_REQUESTS } from './broker.mjs';
 import { createHost } from './host.mjs';
 import { createUserAuthentication } from './users.mjs';
+import { ReplyInbox } from './reply-inbox.mjs';
 import { createTenantPool } from './tenants.mjs';
 const execute = promisify(execFile);
 
@@ -30,7 +31,8 @@ export function protocolFrames(maxBytes = 16 * 1024 * 1024) {
 /** One independently initialized backend; HTTP routing is handled separately. */
 export async function startRuntime({ backendPath, backendArgs = ['app-server', '--listen', 'stdio://'], codexHome,
   cwd = homedir(), backendVersion, startupTimeoutMs = 30000, environment = { ...process.env, CODEX_HOME: codexHome },
-  spawnCommand, spawnArgs, authorize, onStopped = () => {}, onProtocolError = () => {}, maxProtocolFrameBytes }) {
+  spawnCommand, spawnArgs, authorize, inboxFile, onStopped = () => {}, onProtocolError = () => {}, maxProtocolFrameBytes }) {
+  const inbox = inboxFile ? new ReplyInbox(inboxFile, params => broker.event({method:'bridge/inboxChanged', params})) : null;
   const backend = spawn(spawnCommand ?? backendPath, spawnArgs ?? backendArgs, { cwd, env: environment, stdio: ['pipe', 'pipe', 'pipe'] });
   // Never echo provider errors or model content into the service log.
   backend.stderr.resume();
@@ -53,12 +55,41 @@ export async function startRuntime({ backendPath, backendArgs = ['app-server', '
         message: 'Client-executed desktop tools are unavailable in standalone mode; use a server-side tool or desktop mode' } });
     }
   };
+  function call(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = 'runtime:' + ++internalSerial;
+      const timeout = setTimeout(() => { internal.delete(id); reject(Error('Private runtime request timed out')); }, 30000);
+      internal.set(id, { resolve, reject, timeout });
+      broker.accept('desktop', { id, method, params });
+    });
+  }
   broker = new Broker({ upstream: message => {
     if (backend.stdin.destroyed) return false;
     const frame = `${JSON.stringify(message)}\n`;
     if (backend.stdin.writableLength + Buffer.byteLength(frame) > 8 * 1024 * 1024) return false;
     backend.stdin.write(frame); return true;
-  }, desktop: owner, authorize });
+  }, desktop: owner, authorize, inbox,
+    onResult(method, _result, threadId) {
+      if (inbox && method === 'thread/delete') {
+        try { inbox.remove(threadId); } catch { console.error('Could not remove deleted chat from the inbox'); }
+      }
+    },
+    onNotification({method, params}) {
+      if (!inbox) return;
+      try {
+        if (method === 'turn/completed' && params?.turn?.status === 'completed' && inbox.complete(params.threadId, params.turn.id)) {
+          // Retain a title even when every client is disconnected or the chat is outside Recent.
+          void call('thread/read', {threadId:params.threadId, includeTurns:false}).then(({thread}) => {
+            inbox.rename(params.threadId, thread?.name || thread?.preview?.split('\n')[0]);
+          }).catch(() => {});
+        } else if (method === 'thread/name/updated') inbox.rename(params?.threadId, params?.threadName);
+        else if (method === 'thread/deleted') inbox.remove(params?.threadId);
+      } catch {
+        // A storage failure must not tear down the runtime or interrupt the turn.
+        console.error('Could not update the reply inbox');
+      }
+    },
+  });
   const frames = protocolFrames(maxProtocolFrameBytes);
   frames.on('error', error => { initializationFailed(error); Promise.resolve(onProtocolError()).catch(() => {}); void close(); });
   backend.stdout.pipe(frames);
@@ -73,7 +104,7 @@ export async function startRuntime({ backendPath, backendArgs = ['app-server', '
     broker.ready = false;
     initializationFailed(Error('Codex app-server stopped before initialization'));
     for (const request of internal.values()) { clearTimeout(request.timeout); request.reject(Error('Private runtime stopped')); }
-    internal.clear(); onStopped(); output.close();
+    internal.clear(); inbox?.close(); onStopped(); output.close();
   });
   function close() {
     if (closing) return closing;
@@ -93,11 +124,7 @@ export async function startRuntime({ backendPath, backendArgs = ['app-server', '
     await ready;
     broker.accept('desktop', { method: 'initialized', params: {} });
     return { broker, backend, codexHome, backendPid: backend.pid, backendVersion, runtimeMode: 'standalone', exited, close,
-      call(method, params) { return new Promise((resolve, reject) => {
-        const id = 'runtime:' + ++internalSerial;
-        const timeout = setTimeout(() => { internal.delete(id); reject(Error('Private runtime request timed out')); }, 30000);
-        internal.set(id, { resolve, reject, timeout }); broker.accept('desktop', { id, method, params });
-      }); },
+      call,
       get stopping() { return stopping; } };
   } catch (error) {
     await close();
@@ -131,6 +158,7 @@ export async function startStandalone({
   const authentication = createUserAuthentication({ accountFile, initialLoginFile, username, usersFile, browserOrigin,
     onUserDisabled: id => { void pool?.stop(id); }, onUserDeleted: id => pool?.retire(id) });
   const runtime = await startRuntime({ backendPath, backendArgs, codexHome, cwd, backendVersion, startupTimeoutMs,
+    inboxFile: join(dirname(accountFile), 'reply-inbox.sqlite'),
     onStopped: () => { host?.close(); void pool?.close(); } });
   pool = createTenantPool({ directory: tenantDirectory, ownerHome: codexHome, backendPath, backendVersion,
     startRuntime, ...tenantOptions });

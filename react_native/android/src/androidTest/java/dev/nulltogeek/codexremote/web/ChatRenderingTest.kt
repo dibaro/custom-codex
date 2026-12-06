@@ -125,7 +125,8 @@ class ChatRenderingTest {
                         ...workspaceSnapshot.sidebarLayout,[params.key]:params.value}}));
                 };
                 receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,signedIn:true,accountId:"fixture",
-                    username:"Fixture",selected:null,recent:[{id:"a",title:"First chat",running:true},{id:"b",title:"Second chat"}],
+                    username:"Fixture",selected:null,connected:true,inboxUnread:1,
+                    inbox:[{id:"inbox-only",title:"Completed report",time:1700000000000,serial:3,unread:1}],recent:[{id:"a",title:"First chat",running:true},{id:"b",title:"Second chat"}],
                     projects:[{id:"first",name:"First project"},{id:"second",name:"Second project"}]}));
                 return true;
             })()"""
@@ -205,6 +206,11 @@ class ChatRenderingTest {
             awaitDescription("First chat, live")
             onView(withContentDescription("First chat, live")).perform(click())
             awaitValue("window.lastSidebarAction", "open/a")
+            onView(withContentDescription("Open navigation")).perform(click())
+            onView(withContentDescription("Inbox (1)")).perform(click())
+            awaitDescription("Completed report, unread reply")
+            onView(withContentDescription("Completed report, unread reply")).perform(click())
+            awaitValue("window.lastSidebarAction", "open/inbox-only")
         }
     }
 

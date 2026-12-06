@@ -107,6 +107,8 @@ export default function Sidebar({ s, page, nav, search, update, open, close, tog
         active={page === "Settings"}
         onPress={() => nav("Settings")}
       />
+      <NavRow icon="✉" label={s.inboxUnread ? `Inbox (${s.inboxUnread})` : "Inbox"}
+        active={page === "Inbox"} onPress={() => nav("Inbox")} />
       <ScrollView scrollEnabled={!dragging}
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1, marginTop: 6 }}

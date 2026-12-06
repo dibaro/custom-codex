@@ -76,6 +76,7 @@ export function createTenantPool({ directory: root, ownerHome, backendPath, back
     let runtime;
     try {
       runtime = await startRuntime({ backendPath, codexHome, cwd: workspaceRoot, backendVersion,
+        inboxFile: join(userRoot, 'reply-inbox.sqlite'),
         spawnCommand: dockerPath, spawnArgs: args, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin',
           CODEX_USER_GATEWAY_TOKEN: token }, authorize: tenantPolicy(workspaceRoot),
         onProtocolError: () => execute(dockerPath, ['rm', '--force', name], { timeout: 5000 }).catch(() => {}),

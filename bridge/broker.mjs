@@ -22,10 +22,11 @@ const key = id => `${typeof id}:${JSON.stringify(id)}`;
 /** One host-initialized upstream connection, with independently routed client IDs.
  * The historical 'desktop' role is also used by the standalone local initializer. */
 export class Broker {
-  constructor({ upstream, desktop, maxEvents = 2048, maxBytes = 8 * 1024 * 1024, onResult = () => {}, onNotification = () => {}, authorize = () => {} }) {
+  constructor({ upstream, desktop, inbox, maxEvents = 2048, maxBytes = 8 * 1024 * 1024, onResult = () => {}, onNotification = () => {}, authorize = () => {} }) {
     this.upstream = upstream; this.desktop = desktop; this.onResult = onResult;
     this.onNotification = onNotification;
     this.authorize = authorize;
+    this.inbox = inbox;
     this.epoch = randomUUID(); this.sequence = 0; this.serial = 0;
     this.ready = false; this.initResult = null;
     this.initializationError = null; this.desktopNotificationSeen = false;
@@ -71,6 +72,14 @@ export class Broker {
       const { method, params = {}, id } = message;
       let forwardedParams = params;
       if (client !== 'desktop') {
+        if (method === 'bridge/inbox' || method === 'bridge/readInbox') {
+          if (!this.inbox) { this.error(client, id, -32601, 'Inbox unavailable'); return; }
+          try {
+            if (method === 'bridge/readInbox') this.inbox.read(params.threadId, params.serial);
+            this.sendTo(client, { id, result: method === 'bridge/inbox' ? this.inbox.page(params.before) : {} });
+          } catch { this.error(client, id, -32603, 'Could not access the reply inbox'); }
+          return;
+        }
         if (method === 'bridge/commandOutput') {
           const c = this.clients.get(client); if (!c) return;
           if (typeof params.loadCommandOutput !== 'boolean' || Object.keys(params).some(k => k !== 'loadCommandOutput')) {
@@ -90,7 +99,9 @@ export class Broker {
           const last = Number.isSafeInteger(params.sequence) ? params.sequence : 0;
           const earliest = this.events[0]?.event.sequence ?? this.sequence + 1;
           const replay = params.epoch === this.epoch && last >= earliest - 1 && last <= this.sequence;
-          this.sendTo(client, { id, result: { ...this.snapshot(), replayGap: !replay, loadCommandOutput: c.loadCommandOutput } });
+          let inbox;
+          try { inbox = this.inbox?.page(); } catch { inbox = { error: 'Could not load the inbox' }; }
+          this.sendTo(client, { id, result: { ...this.snapshot(), inbox, replayGap: !replay, loadCommandOutput: c.loadCommandOutput } });
           if (replay) for (const { event } of this.events) if (event.sequence > last) c.send(commandEvent(event, c.loadCommandOutput));
           c.subscribed = true; return;
         }
@@ -211,7 +222,7 @@ export class Broker {
         if (message.result) { this.initResult = message.result; this.ready = true; }
         else this.initializationError = message.error?.code ?? -1;
       }
-      if (message.result) this.onResult(request.method, message.result);
+      if (message.result) this.onResult(request.method, message.result, request.threadId);
       if (message.result?.thread?.id && (message.result.model || message.result.thread.model))
         this.threadModels.set(message.result.thread.id, message.result.model || message.result.thread.model);
       if (request.client !== null) this.sendTo(request.client, { ...message, id: request.id,

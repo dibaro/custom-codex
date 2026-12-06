@@ -50,6 +50,7 @@ export async function createProviderGateway({ settings, bindAddress = '127.0.0.1
     const url = new URL(settings.baseUrl.replace(/\/$/, '') + req.url.slice(3));
     const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
     const upstream = request(url, { method: req.method, headers: { Authorization: `Bearer ${settings.apiKey}`,
+      ...(req.headers['content-length'] !== undefined ? { 'Content-Length': req.headers['content-length'] } : {}),
       'Content-Type': 'application/json', Accept: req.headers.accept ?? 'application/json' }, timeout: 300000 }, response => {
       res.writeHead(response.statusCode, { 'Content-Type': response.headers['content-type'] ?? 'application/json',
         'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });

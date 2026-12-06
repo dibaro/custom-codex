@@ -32,6 +32,8 @@ test('gateway requires per-runtime credentials, limits paths/concurrency, stream
     assert.equal((await fetch(base + '/not-provider', { headers: { Authorization: `Bearer ${token}` } })).status, 404);
     const response = await fetch(base + '/v1/responses', { method: 'POST', headers: { Authorization: `Bearer ${token}`, Cookie: 'do-not-forward', 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal(response.status, 200); assert.equal(await response.text(), 'data: fixture\n\ndata: [DONE]\n\n');
+    assert.equal(seen[0]['content-length'], '2');
+    assert.equal(seen[0]['transfer-encoding'], undefined);
     assert.equal(seen[0].authorization, 'Bearer upstream-only-key'); assert.equal(seen[0].cookie, undefined);
     gateway.revoke('alice');
     assert.equal((await fetch(base + '/v1/models', { headers: { Authorization: `Bearer ${token}` } })).status, 401);

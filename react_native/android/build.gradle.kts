@@ -21,8 +21,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 30
         targetSdk = 35
-        versionCode = 77
-        versionName = "0.13.29"
+        versionCode = 78
+        versionName = "0.13.30"
     }
     System.getenv("CODEX_ANDROID_KEYSTORE")?.let {
         signingConfigs.getByName("debug").storeFile = file(it)

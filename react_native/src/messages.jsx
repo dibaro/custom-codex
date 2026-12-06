@@ -1,6 +1,6 @@
 import BrandMark, { LiveDot, LoadingMark } from "./BrandMark";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, Pressable, ScrollView, Linking, Platform, useWindowDimensions } from "react-native";
+import { View, Text, Image, Pressable, ScrollView, Linking, Platform, useWindowDimensions } from "react-native";
 import { outputCitations } from "../../bridge/output-citations";
 import MarkdownIt from "markdown-it";
 import { common, createLowlight } from "lowlight";
@@ -9,6 +9,7 @@ import dart from "highlight.js/lib/languages/dart";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
 import { LiveCursor } from "./motion";
 import { copy } from "./connection";
+import { composerIcon } from "./composerIcons";
 
 const md = new MarkdownIt({ html: false, linkify: false, breaks: true });
 const highlight = createLowlight({ ...common, dart, dockerfile });
@@ -70,23 +71,35 @@ const aliases = {
   html: "xml",
 };
 
-function CopyButton({ label, text, onDark = false }) {
+function CopyButton({ label, text, onDark = false, iconOnly = false }) {
+  const c = useColors();
   const [feedback, setFeedback] = useState("");
   useEffect(() => {
     if (!feedback) return;
     const timer = setTimeout(() => setFeedback(""), 1800);
     return () => clearTimeout(timer);
   }, [feedback]);
+  async function copyText() {
+    try {
+      await copy(text);
+      setFeedback("Copied");
+    } catch {
+      setFeedback("Copy failed · Retry");
+    }
+  }
+  if (iconOnly) {
+    return <Pressable accessibilityRole="button" accessibilityLabel={feedback || label} onPress={copyText}
+      style={({pressed, hovered}) => ({alignSelf:"flex-start", width:44, height:44, borderRadius:10,
+        alignItems:"center", justifyContent:"center", backgroundColor:pressed || hovered ? c.panel : "transparent"})}>
+      {feedback ? <Label style={{color:feedback === "Copied" ? c.accent : c.error, fontSize:18}}>
+        {feedback === "Copied" ? "✓" : "!"}
+      </Label> : <Image accessible={false} source={composerIcon("copy")}
+        style={{width:18, height:18, tintColor:c.muted}} />}
+    </Pressable>;
+  }
   return (
     <Button label={label} quiet style={{ alignSelf: "flex-start", ...(onDark && { backgroundColor: "#e1e6eb" }) }}
-      onPress={async () => {
-        try {
-          await copy(text);
-          setFeedback("Copied");
-        } catch {
-          setFeedback("Copy failed · Retry");
-        }
-      }}>
+      onPress={copyText}>
       {onDark ? <Text style={{ color: "#28313c" }}>{feedback || label}</Text> : feedback || label}
     </Button>
   );
@@ -752,7 +765,7 @@ export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
             }
           />
         ))}
-      {reply && !!e.text && <CopyButton label="Copy answer" text={e.text} />}
+      {reply && !!e.text && <CopyButton iconOnly label="Copy answer" text={e.text} />}
     </View>
   );
 }

@@ -5,7 +5,7 @@ import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
 import { listenForImagePaste } from "./connection";
 import useChatScroll from "./useChatScroll";
 import NewChat from "./NewChat";
-import { AttachmentPicker, AttachmentStrip, ConversationOptions, ToolButton } from "./ComposerTools";
+import { AttachmentPicker, AttachmentStrip, ConversationOptions, ComposerToolbar } from "./ComposerTools";
 import { Message, Request } from "./messages";
 
 function MessageSeparator() {
@@ -51,8 +51,8 @@ export default function Chat({ s, act, showPreview, request, report }) {
   const compact = width < 600 || fontScale > 1.4;
   const modelOptions = s.models.map(m => [m.id || m.model, m.displayName || m.model || m.id]);
   const modelLabel = s.model && (modelOptions.find(([id]) => id === s.model)?.[1] || s.model);
-  const effortLabel = s.effort && s.effort[0].toUpperCase() + s.effort.slice(1) + " reasoning";
-  const selection = [modelLabel, effortLabel].filter(Boolean).join(" · ");
+  const effortLabel = s.effort && s.effort[0].toUpperCase() + s.effort.slice(1);
+  const modelDisplay = modelLabel ? modelLabel.replace(/^GPT-(?=\d)/i, "") : "Default model";
   const newChat =
     !s.selected &&
     !s.entries.length &&
@@ -122,67 +122,33 @@ export default function Chat({ s, act, showPreview, request, report }) {
 
   const [composerHeight, setComposerHeight] = useState(0);
   const inset = s.selected?.archived ? 0 : composerHeight;
-  const inline = !newChat && width >= 1100 && !compact;
   const composer = (
     <View testID="composer-card" style={{
-      alignSelf: "center", width: "100%", maxWidth: 760, backgroundColor: c.surface,
-      borderRadius: compact ? 17 : 27, paddingHorizontal: compact ? 10 : 14, paddingVertical: newChat ? 9 : 5, gap: 5,
-      ...(Platform.OS === "web" ? { boxShadow: "0 2px 12px rgba(0,0,0,0.10)" } : { elevation: 3 }),
+      alignSelf:"center", width:"100%", maxWidth:760, borderRadius:21,
+      backgroundColor:c.dark ? "#333333" : c.surface, paddingTop:4, paddingBottom:1,
+      ...(!c.dark && (Platform.OS === "web" ? {boxShadow:"0 1px 8px rgba(0,0,0,0.10)"} : {elevation:2})),
     }}>
-      {s.attachments.length > 0 && <AttachmentStrip files={s.attachments} preview={showPreview}
-        remove={index => chatAct("removeAttachment", { index })} />}
-      <View style={{ flexDirection: inline ? "row" : "column", alignItems: inline ? "center" : "stretch", gap: 5 }}>
-        <View style={{ flexDirection: newChat ? "column" : "row", alignItems: newChat ? "stretch" : "center", ...(inline && { flex: 1, minWidth: 0 }) }}>
-          <Field
-            multiline
-            ref={input}
-            nativeID="chat-composer"
-            enterKeyHint="send"
-            {...(Platform.OS === "web"
-              ? { onKeyPress: webKeyPress, ...(!newChat && { rows: 1 }) }
-              : {
-                  submitBehavior: "submit",
-                  onSubmitEditing: (event) => submit(event.nativeEvent.text),
-                })}
-            label="Message Codex"
-            placeholder={
-              newChat
-                ? s.mode === "chat"
-                  ? "Ask anything…"
-                  : "Describe a task or ask a question…"
-                : "Message Codex"
-            }
-            value={draft}
-            editable={!s.sending}
-            onChangeText={write}
-            style={{
-              maxHeight: 125,
-              backgroundColor: "transparent",
-              borderWidth: 0,
-              ...(Platform.OS === "web" && { outlineStyle: "none" }),
-              minHeight: newChat ? 66 : 44, paddingHorizontal: 8,
-              ...(!newChat && { flex: 1, minWidth: 0 }),
-              ...(!newChat && Platform.OS === "web" && { fieldSizing: "content" }),
-            }}
-          />
-          {s.active && (
-            <Row style={{ justifyContent: "flex-end", gap: 0 }}>
-              <Button quiet style={{ minHeight: 44, paddingHorizontal: 8 }} loading={s.stopping} disabled={s.stopping || !s.connected} onPress={() => chatAct("stop")}>Stop</Button>
-              {s.canSteer && <Button quiet style={{ minHeight: 44, paddingHorizontal: 8 }} disabled={picking || s.uploading || (!draft.trim() && !s.attachments.length)}
-                onPress={() => chatAct("send", { text: draft, steer: true })}>Steer</Button>}
-            </Row>
-          )}
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, ...(inline && { maxWidth: "49%" }) }}>
-          <ToolButton icon="plus" title={newChat && !compact ? "Attach" : undefined} label="Attach a file"
-            busy={picking || s.uploading} disabled={picking || s.sending || s.uploading} onPress={() => M("attach")} />
-          <View style={{ ...(inline ? { flexShrink: 1 } : { flex: 1 }), minWidth: 0, alignItems: "flex-start" }}>
-            <ToolButton icon="options" title={selection || "Options"} label="Options" flexible onPress={() => M("options")} />
-          </View>
-          <ToolButton icon="up" title={s.canQueue ? "Queue" : undefined} primary busy={s.sending}
-            label={s.canQueue ? "Queue" : "Send"} disabled={!canSubmit(draft)} onPress={() => submit(draft)} />
-        </View>
-      </View>
+      {s.attachments.length > 0 && <View style={{paddingHorizontal:10, paddingTop:6}}>
+        <AttachmentStrip files={s.attachments} preview={showPreview}
+          remove={index => chatAct("removeAttachment", { index })}/>
+      </View>}
+      <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"
+        {...(Platform.OS === "web" ? {onKeyPress:webKeyPress, rows:1} : {
+          submitBehavior:"submit", onSubmitEditing:event => submit(event.nativeEvent.text),
+        })}
+        label="Message Codex" placeholder="Work with Codex" placeholderTextColor={c.dark ? "#a5a5a5" : c.muted}
+        value={draft} editable={!s.sending} onChangeText={write}
+        style={{minHeight:49, maxHeight:125, paddingHorizontal:12, paddingVertical:10,
+          fontSize:15, lineHeight:21, backgroundColor:"transparent", borderWidth:0,
+          ...(Platform.OS === "web" && {outlineStyle:"none", fieldSizing:"content"})}}/>
+      {s.active && (draft.trim().length > 0 || s.attachments.length > 0) &&
+        <Row style={{justifyContent:"flex-end", paddingHorizontal:8, gap:2}}>
+          {s.canSteer && <Button quiet disabled={!canSubmit(draft)} onPress={() => chatAct("send", {text:draft, steer:true})}>Steer</Button>}
+          {s.canQueue && <Button quiet disabled={!canSubmit(draft)} onPress={() => submit(draft)}>Queue</Button>}
+        </Row>}
+      <ComposerToolbar s={s} model={modelDisplay} effort={effortLabel} picking={picking}
+        attach={() => M("attach")} options={() => M("options")} access={() => M("access")}
+        submit={() => submit(draft)} sendEnabled={canSubmit(draft)} stop={() => chatAct("stop")}/>
     </View>
   );
   return (
@@ -336,7 +302,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
           </Row>
         </Sheet>
       )}
-      {menu === "options" && <ConversationOptions s={s} models={modelOptions} apply={chatAct} close={() => M("")} />}
+      {(menu === "options" || menu === "access") && <ConversationOptions initialSection={menu === "access" ? "access" : null} s={s} models={modelOptions} apply={chatAct} close={() => M("")} />}
       {menu === "attach" && <AttachmentPicker close={() => M("")} choose={attach}
         maxBytes={s.capabilities.maxUploadBytes ?? 20 * 1024 * 1024} />}
     </View>

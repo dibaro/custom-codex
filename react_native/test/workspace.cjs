@@ -209,6 +209,10 @@ const assert = require("node:assert/strict");
         assert.deepEqual(params.input[1], {type:"localImage",path:"/uploads/clipboard.png"});
       }
       ws.send(JSON.stringify({ id, result }));
+      if (method === 'turn/interrupt') {
+        assert.deepEqual(params, {threadId:'new', turnId:'turn1'});
+        event('turn/completed',{threadId:'new',turn:{id:'turn1',status:'interrupted'}});
+      }
       if(method==='bridge/respond'){
         assert.deepEqual(params.result, {answers:{choice:{answers:['One']}}});
         event('bridge/requestResolved',{requestId:params.requestId});
@@ -440,7 +444,7 @@ const assert = require("node:assert/strict");
     await button("Options").click();
     await page.getByRole("button", {name: /^Model, /}).click();
     await button("Back to options").click();
-    const selectedOptions = page.getByText("Test model · High reasoning", {exact: true});
+    const selectedOptions = button("Options").filter({hasText:"Test model"}).filter({hasText:"High"});
     await page.getByRole("button", {name: /^Model, /}).click();
     await button("Test model").click();
     await page.getByRole("button", {name: /^Reasoning effort, /}).click();
@@ -510,6 +514,11 @@ const assert = require("node:assert/strict");
     const prompt = page.getByLabel("Message Codex");
     await page.getByRole("heading", {name: "What would you like to build?"}).waitFor();
     await checkBrandMark();
+    assert.equal(await prompt.getAttribute("placeholder"), "Work with Codex");
+    await button("Access, Host policy").click();
+    await button("Read only").click();
+    await button("Access, Read only").click();
+    await button("Host policy").click();
     await button("Options").click();
     await page.getByRole("button", {name: /^Model, /}).click();
     await button("Test model").click();
@@ -535,7 +544,11 @@ const assert = require("node:assert/strict");
       const summary = await selectedOptions.boundingBox();
       const send = await button("Send").boundingBox();
       assert(summary.width > 0 && summary.x >= 0 && summary.x + summary.width <= width);
-      assert(summary.y + summary.height <= send.y || summary.x + summary.width <= send.x);
+      const attach = await button("Attach a file").boundingBox();
+      const access = await button("Access, Host policy").boundingBox();
+      assert(box.y + box.height <= attach.y + 1, "Writing area sits above the toolbar");
+      assert(attach.x + attach.width <= access.x + 1 && access.x + access.width <= summary.x + 1);
+      assert(summary.x + summary.width <= send.x + 1 && Math.abs(send.y - attach.y) < 2);
     }
     await button("Fix a problem").click();
     assert.equal(await prompt.inputValue(), "Help me investigate and fix ");
@@ -639,9 +652,9 @@ const assert = require("node:assert/strict");
         const bar = document.querySelector('[data-testid="composer-card"]').getBoundingClientRect();
         const rect = el.getBoundingClientRect();
         const hit = document.elementFromPoint(rect.left + 3, bar.top + bar.height / 2);
-        return rect.bottom >= bar.bottom && el.contains(hit) && bar.height <= (width > 1000 ? 64 : 116);
+        return rect.bottom >= bar.bottom && el.contains(hit) && bar.height >= 88 && bar.height <= 115;
       }, {el: timeline, width});
-      for (const control of [prompt, button("Attach a file"), button("Options"), button("Stop"), button("Queue")]) {
+      for (const control of [prompt, button("Attach a file"), button("Options"), button("Stop"), button("Access, Host policy")]) {
         const bounds = await control.boundingBox();
         assert(bounds && bounds.width >= 40 && bounds.x >= 0 && bounds.x + bounds.width <= width);
       }
@@ -661,6 +674,8 @@ const assert = require("node:assert/strict");
     await page.emulateMedia({reducedMotion: 'reduce'});
     await growReply("Another line while reading.\n\n".repeat(8));
     await page.getByLabel('Message Codex').fill('Next prompt');
+    await button('Queue').waitFor();
+    await button('Steer').waitFor();
     await prompt.press('Enter');
     await page.getByText('waiting · Next prompt').waitFor();
     await button('Remove').click();
@@ -668,7 +683,9 @@ const assert = require("node:assert/strict");
     await button('One').click();
     await button('Send answers').click();
     await page.getByText('Input requested',{exact:true}).waitFor({state:'hidden'});
-    event('turn/completed',{threadId:'new',turn:{id:'turn1',status:'completed'}});
+    await button('Stop').click();
+    await button('Send').waitFor();
+    assert(calls.includes('turn/interrupt'));
     await page.getByTestId('live-cursor').waitFor({state:'detached'});
     await button('Attach a file').click();
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),button('Files').click()]);

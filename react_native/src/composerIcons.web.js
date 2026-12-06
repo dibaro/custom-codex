@@ -1,3 +1,4 @@
+import shield from "../android/src/main/res/drawable-nodpi/composer_shield.png";
 import plus from "../android/src/main/res/drawable-nodpi/composer_plus.png";
 import up from "../android/src/main/res/drawable-nodpi/composer_up.png";
 import options from "../android/src/main/res/drawable-nodpi/composer_options.png";
@@ -6,5 +7,5 @@ import gallery from "../android/src/main/res/drawable-nodpi/composer_gallery.png
 import camera from "../android/src/main/res/drawable-nodpi/composer_camera.png";
 import clipboard from "../android/src/main/res/drawable-nodpi/composer_clipboard.png";
 
-const icons = { plus, up, options, files, gallery, camera, clipboard };
+const icons = { shield, plus, up, options, files, gallery, camera, clipboard };
 export const composerIcon = name => ({ uri: icons[name] });

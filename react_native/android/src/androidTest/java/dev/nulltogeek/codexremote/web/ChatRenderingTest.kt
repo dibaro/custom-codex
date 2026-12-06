@@ -484,7 +484,9 @@ class ChatRenderingTest {
             }
             assertTrue("Expected new chat, found $visible", newChatVisible)
             onView(withContentDescription("Attach a file")).check(matches(isEnabled()))
-            onView(withText("Sample model · High reasoning")).check(matches(isDisplayed()))
+            onView(withText("Sample model")).check(matches(isDisplayed()))
+            onView(withText("High")).check(matches(isDisplayed()))
+            onView(withContentDescription("Message Codex")).check(matches(withHint("Work with Codex")))
             onView(withContentDescription("Attach a file")).perform(click())
             onView(withContentDescription("Files")).check(matches(isDisplayed()))
             onView(withContentDescription("Paste image")).check(matches(isDisplayed()))

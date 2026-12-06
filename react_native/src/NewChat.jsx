@@ -24,10 +24,11 @@ const chatStarters = [
   ["✎", "Write something", "Help me write "],
 ];
 
-export default function NewChat({ mode, onChoose, children }) {
+export default function NewChat({ mode, hasAttachments, onChoose, children }) {
   const c = useColors();
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 700;
+  const showWelcome = !compact || !hasAttachments;
   const chat = mode === "chat";
   return (
     <ScrollView
@@ -42,7 +43,7 @@ export default function NewChat({ mode, onChoose, children }) {
       }}
     >
       <View style={{ width: "100%", maxWidth: 700, gap: compact ? 18 : 24 }}>
-        <View style={{ alignItems: "center", gap: 16 }}>
+        {showWelcome && <View style={{ alignItems: "center", gap: 16 }}>
           <BrandMark size={48} />
           <Label
             accessibilityRole="header"
@@ -56,9 +57,9 @@ export default function NewChat({ mode, onChoose, children }) {
           >
             {chat ? "What’s on your mind?" : "What would you like to build?"}
           </Label>
-        </View>
+        </View>}
         {children}
-        <View
+        {showWelcome && <View
           style={{
             flexDirection: "row",
             flexWrap: "wrap",
@@ -105,7 +106,7 @@ export default function NewChat({ mode, onChoose, children }) {
               </Pressable>
             ),
           )}
-        </View>
+        </View>}
       </View>
     </ScrollView>
   );

@@ -507,8 +507,12 @@ class ChatRenderingTest {
                 val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".apkprovider", image)
                 val installed = CountDownLatch(1)
                 scenario.onActivity { activity ->
-                    activity.web.evaluateJavascript("""window.uploadWorkspaceFile = async (name, mime, bytes) => {
-                      window.pastedImageOk = mime === "image/png" && bytes.length === ${png.size} && bytes[0] === 137;
+                    activity.web.evaluateJavascript("""window.uploadWorkspaceFile = async (name, mime, bytes, thumbnail) => {
+                      window.pastedImageOk = mime === "image/png" && bytes.length === ${png.size} && bytes[0] === 137
+                        && typeof thumbnail === "string" && thumbnail.startsWith("data:image/");
+                      receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,attachments:[
+                        {id:"pasted",name:"Screenshot.png",mime,thumbnail}
+                      ]}));
                     }""") { installed.countDown() }
                 }
                 assertTrue(installed.await(5, TimeUnit.SECONDS))
@@ -528,7 +532,18 @@ class ChatRenderingTest {
                     read.await(1, TimeUnit.SECONDS)
                     if (!uploaded) SystemClock.sleep(50)
                 }
-                assertTrue("System Paste should deliver the image to the upload handler", uploaded)
+                assertTrue("System Paste should deliver the original image and a thumbnail", uploaded)
+                var thumbnailVisible = false
+                val renderDeadline = SystemClock.elapsedRealtime() + 5000
+                while (!thumbnailVisible && SystemClock.elapsedRealtime() < renderDeadline) {
+                    scenario.onActivity { activity ->
+                        val preview = activity.window.decorView.findViewWithTag<View>("attachment-thumbnail")
+                        thumbnailVisible = preview?.getGlobalVisibleRect(android.graphics.Rect()) == true
+                    }
+                    if (!thumbnailVisible) SystemClock.sleep(50)
+                }
+                assertTrue("The pasted image should appear in the composer", thumbnailVisible)
+                onView(withContentDescription("Remove Screenshot.png")).check(matches(isDisplayed()))
                 onView(withText("Help me investigate and fix ")).check(matches(isDisplayed()))
             } finally {
                 scenario.onActivity { it.getSystemService(ClipboardManager::class.java).clearPrimaryClip() }

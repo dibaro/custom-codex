@@ -157,6 +157,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
       {newChat ? (
         <NewChat
           mode={s.mode}
+          hasAttachments={s.attachments.length > 0}
           onChoose={(prompt) => {
             write(prompt);
             if (Platform.OS === "web") input.current?.focus({ preventScroll: true });

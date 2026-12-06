@@ -20,7 +20,7 @@ const result = await build({
       });
     },
   }],
-  loader: { ".png": "dataurl" },
+  loader: { ".png": "dataurl", ".wav": "binary" },
   minify: true,
   alias: { "react-native": "react-native-web" },
   resolveExtensions: [".web.jsx", ".web.js", ".jsx", ".js", ".json"],

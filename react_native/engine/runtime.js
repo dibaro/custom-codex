@@ -9,6 +9,11 @@ window.receiveWorkspaceState = (raw) => {
   );
 };
 
+window.playWorkspaceSound = (name) => {
+  if (nativePort) nativePort.postMessage(JSON.stringify({ sound: name }));
+  else window.dispatchEvent(new CustomEvent("workspace-sound", {detail: name}));
+};
+
 function checkSelection(params) {
   const state = workspaceSnapshot;
   if (

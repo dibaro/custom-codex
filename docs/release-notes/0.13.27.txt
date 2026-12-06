@@ -1,0 +1,1 @@
+Play a sound when a response finishes. Turn sounds on or off, select from five tones, and preview your choice in Settings.

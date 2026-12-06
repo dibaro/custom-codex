@@ -20,6 +20,9 @@ class ChatController extends ChangeNotifier {
   // History can reload on reconnect while the same composer still owns an HTTP upload.
   int _composerGeneration = 0;
   int _retry = 0, _sequence = 0, _inventory = 0;
+  int _replayThrough = 0;
+  final _notifiedTurns = <(String, String)>{};
+  void Function()? onResponseCompleted;
   String _epoch = '';
   String _scope = '';
   Json? _restoreThread;
@@ -352,6 +355,7 @@ class ChatController extends ChangeNotifier {
     _unconfirmedThreads.clear();
     _historyEvents = null;
     timeline = Timeline();
+    _notifiedTurns.clear();
     _scope = _epoch = search = draft = '';
     _restoreThread = null;
     _restoreSelection = null;
@@ -396,6 +400,7 @@ class ChatController extends ChangeNotifier {
         'loadCommandOutput': true,
       });
       if (_connection != connection || _disposed) return;
+      _replayThrough = (subscribed['sequence'] as int?) ?? 0;
       if (subscribed['replayGap'] == true) {
         _epoch = str(subscribed['epoch']);
         _sequence = (subscribed['sequence'] as int?) ?? 0;
@@ -561,6 +566,15 @@ class ChatController extends ChangeNotifier {
       return;
     }
     final id = str(params['threadId']);
+    if (method == 'turn/completed' && connected && sequence > _replayThrough &&
+        id.isNotEmpty && onResponseCompleted != null) {
+      final turn = object(params['turn']);
+      final turnId = str(turn['id']);
+      if (turn['status'] == 'completed' && turnId.isNotEmpty && _notifiedTurns.add((id, turnId))) {
+        if (_notifiedTurns.length > 256) _notifiedTurns.remove(_notifiedTurns.first);
+        onResponseCompleted!();
+      }
+    }
     final activityChanged =
         id.isNotEmpty && _updateRunningChat(id, method, params);
     if (method == 'turn/completed' && _queue.any((m) => m.thread == id)) {

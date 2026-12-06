@@ -10,6 +10,7 @@ import {
   RefreshControl,
   ScrollView,
   StatusBar,
+  Switch,
   View,
   useColorScheme,
   useWindowDimensions,
@@ -391,6 +392,23 @@ function Workspace({ s, request, act, report }) {
                   </Button>
                 ))}
               </Row>
+            </Card>
+            <Card>
+              <Label variant="heading">Notifications</Label>
+              <Row style={{ justifyContent:"space-between" }}>
+                <Label>Sound when a response finishes</Label>
+                <Switch accessibilityLabel="Sound when a response finishes" value={s.soundEnabled !== false}
+                  onValueChange={value => act("notificationEnabled", {value})} />
+              </Row>
+              <Row>
+                {(s.soundChoices || []).map(value => (
+                  <Button key={value} selected={value === s.responseSound}
+                    onPress={() => act("notificationSound", {value})}>
+                    {value[0].toUpperCase() + value.slice(1)}
+                  </Button>
+                ))}
+              </Row>
+              <Button quiet onPress={() => act("previewSound")}>Preview sound</Button>
             </Card>
             <Card>
               <Label variant="heading">Android app</Label>

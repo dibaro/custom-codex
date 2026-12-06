@@ -3,6 +3,9 @@ package dev.nulltogeek.codexremote.web
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.net.Uri
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
@@ -30,6 +33,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private lateinit var manager: ReactInstanceManager
     private lateinit var root: ReactRootView
     private var port: WebMessagePort? = null
+    private var soundPlayer: MediaPlayer? = null
     private var latest: String? = null
     private val pending = mutableMapOf<Int, (JSONObject) -> Unit>()
     private val pasteGrants = mutableMapOf<Int, ContentInfoCompat>()
@@ -111,7 +115,9 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         channel[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
                 val data = JSONObject(message.data ?: return)
-                if (data.has("state")) {
+                if (data.has("sound")) {
+                    playNotificationSound(data.getString("sound"))
+                } else if (data.has("state")) {
                     latest = data.getString("state")
                     manager.currentReactContext?.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                         ?.emit("workspaceState", latest)
@@ -128,6 +134,34 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                 web.postWebMessage(WebMessage(handshake, arrayOf(channel[1])), Uri.parse(origin))
             }
         }
+    }
+
+    private fun playNotificationSound(name: String) {
+        val resource = when (name) {
+            "chime" -> R.raw.chime
+            "bell" -> R.raw.bell
+            "ripple" -> R.raw.ripple
+            "marimba" -> R.raw.marimba
+            "spark" -> R.raw.spark
+            else -> return
+        }
+        val audio = getSystemService(AudioManager::class.java)
+        if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        soundPlayer?.release()
+        soundPlayer = null
+        val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        val player = MediaPlayer.create(this, resource, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE) ?: return
+        soundPlayer = player
+        fun release() {
+            if (soundPlayer === player) {
+                soundPlayer = null
+                player.release()
+            }
+        }
+        player.setOnCompletionListener { release() }
+        player.setOnErrorListener { _, _, _ -> release(); true }
+        try { player.start() } catch (_: IllegalStateException) { release() }
     }
 
     fun dispatch(op: String, args: String, promise: Promise) {
@@ -226,6 +260,8 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     override fun onBackPressed() { manager.onBackPressed() }
     override fun invokeDefaultOnBackPressed() { super.onBackPressed() }
     override fun onDestroy() {
+        soundPlayer?.release()
+        soundPlayer = null
         port?.close()
         pending.values.forEach { it(JSONObject().put("error", "The workspace was closed.")) }
         pasteGrants.clear()

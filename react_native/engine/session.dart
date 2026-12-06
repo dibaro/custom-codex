@@ -11,6 +11,8 @@ import 'package:codexremote_flutter/transport.dart';
 import 'package:mime/mime.dart';
 import 'package:uuid/uuid.dart';
 
+@JS('playWorkspaceSound')
+external void playWorkspaceSound(JSString name);
 @JS('receiveWorkspaceState')
 external void publish(JSString json);
 @JS('workspaceCommand')
@@ -19,6 +21,9 @@ external set command(JSFunction function);
 external set upload(JSFunction function);
 
 final session = ChatController();
+const soundChoices = ['chime', 'bell', 'ripple', 'marimba', 'spark'];
+String responseSound = 'chime';
+bool soundEnabled = true;
 String theme = 'binance';
 String motion = 'fast';
 const sidebarSections = ['projects', 'recent'];
@@ -105,6 +110,9 @@ void emit() {
       'notice': s.notice,
       'theme': theme,
       'motion': motion,
+      'soundChoices': soundChoices,
+      'responseSound': responseSound,
+      'soundEnabled': soundEnabled,
       'sidebarExpanded': sidebarExpanded,
       'sidebarLayout': sidebarLayout,
       'projects': s.projects,
@@ -239,6 +247,18 @@ Future<Object?> execute(String operation, Json p) async {
       theme = p['value'];
       await DeviceStore.put('device', 'appearance', theme);
       emit();
+    case 'notificationSound':
+      final value = p['value'];
+      if (!soundChoices.contains(value)) throw ArgumentError('Unknown notification sound');
+      responseSound = value as String;
+      emit();
+      await DeviceStore.put('device', 'responseSound', responseSound);
+    case 'notificationEnabled':
+      soundEnabled = p['value'] as bool;
+      emit();
+      await DeviceStore.put('device', 'soundEnabled', soundEnabled.toString());
+    case 'previewSound':
+      playWorkspaceSound(responseSound.toJS);
     case 'motion':
       setMotion(p['value']);
       await DeviceStore.put('device', 'motion', motion);
@@ -492,5 +512,23 @@ void main() {
       })
       .catchError((Object _) {});
   emit();
-  unawaited(session.start());
+  unawaited(startSession());
+}
+
+Future<void> startSession() async {
+  try {
+    final stored = await Future.wait([
+      DeviceStore.value('device', 'responseSound'),
+      DeviceStore.value('device', 'soundEnabled'),
+    ]);
+    if (soundChoices.contains(stored.first)) responseSound = stored.first!;
+    soundEnabled = stored.last != 'false';
+  } catch (_) {
+    // Use the defaults when device storage is unavailable.
+  }
+
+  session.onResponseCompleted = () {
+    if (soundEnabled) playWorkspaceSound(responseSound.toJS);
+  };
+  await session.start();
 }

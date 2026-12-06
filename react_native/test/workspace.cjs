@@ -64,7 +64,7 @@ const assert = require("node:assert/strict");
   ] }];
   let wrongBoundary = true, editedTurns = 0;
   const calls = [];
-  let peer, sequence = 0, reconnectGate, uploadGate;
+  let peer, sequence = 0, reconnectGate, uploadGate, replayCompletion = false;
   const event = (method,params) => peer.send(JSON.stringify({type:'event',epoch:'test',sequence:++sequence,message:{method,params}}));
   await page.route("https://workspace.test/**", async (route) => {
     const u = new URL(route.request().url()),
@@ -171,8 +171,8 @@ const assert = require("node:assert/strict");
         {
           "bridge/subscribe": {
             epoch: "test",
-            sequence: 0,
-            replayGap: true,
+            sequence: replayCompletion ? sequence + 1 : sequence,
+            replayGap: !replayCompletion,
             pendingRequests: [],
           },
           "model/list": { data: [
@@ -209,6 +209,10 @@ const assert = require("node:assert/strict");
         assert.deepEqual(params.input[1], {type:"localImage",path:"/uploads/clipboard.png"});
       }
       ws.send(JSON.stringify({ id, result }));
+      if (method === "bridge/subscribe" && replayCompletion) {
+        replayCompletion = false;
+        event("turn/completed", {threadId:"background-chat",turn:{id:"missed",status:"completed"}});
+      }
       if (method === 'turn/interrupt') {
         assert.deepEqual(params, {threadId:'new', turnId:'turn1'});
         event('turn/completed',{threadId:'new',turn:{id:'turn1',status:'interrupted'}});
@@ -825,6 +829,47 @@ const assert = require("node:assert/strict");
     assert(Math.abs(await olderPassage.evaluate(el => el.getBoundingClientRect().top) - earlierTop) < 2);
     await button("Open navigation").click();
     await button("Settings").click();
+    await page.evaluate(() => {
+      window.playedTones = [];
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function(...args) {
+        window.playedTones.push(this.buffer.duration);
+        return start.apply(this, args);
+      };
+    });
+    let count = 0;
+    const heard = async () => {
+      await page.waitForFunction(n => window.playedTones.length >= n, ++count);
+      assert.equal(await page.evaluate(() => window.playedTones.length), count);
+    };
+    for (const name of ["Chime","Bell","Ripple","Marimba","Spark"]) {
+      await button(name).click();
+      await button("Preview sound").click();
+      await heard();
+    }
+    const previews = await page.evaluate(() => window.playedTones.slice());
+    assert.equal(new Set(previews).size, 5);
+    const complete = (id, status) => event("turn/completed", {threadId:"background-chat", turn:{id,status}});
+    complete("done", "completed");
+    await heard();
+    complete("done", "completed");
+    complete("stopped", "interrupted");
+    complete("error", "failed");
+    complete("another", "completed");
+    await heard();
+    assert.equal((await page.evaluate(() => window.playedTones.at(-1))), previews.at(-1));
+    replayCompletion = true;
+    peer.close({code:1001, reason:"Reconnect and replay"});
+    await page.waitForFunction(() => !workspaceSnapshot.connected);
+    await page.waitForFunction(() => workspaceSnapshot.connected);
+    complete("after-replay", "completed");
+    await heard();
+    const soundSwitch = page.getByRole("switch", {name:"Sound when a response finishes"});
+    await soundSwitch.click();
+    await page.waitForFunction(() => workspaceSnapshot.soundEnabled === false);
+    complete("muted", "completed");
+    await button("Preview sound").click();
+    await heard();
     await button("Binance").click();
     await page.waitForFunction(() => workspaceSnapshot.theme === "binance");
     for (const speed of ["Slow","Normal","Fast","Very fast"]) {
@@ -834,7 +879,7 @@ const assert = require("node:assert/strict");
     await page.reload();
     await button("Open navigation").click();
     await button("Settings").click();
-    await page.waitForFunction(() => workspaceSnapshot.theme === 'binance' && workspaceSnapshot.motion === 'very fast');
+    await page.waitForFunction(() => workspaceSnapshot.theme === 'binance' && workspaceSnapshot.motion === 'very fast' && workspaceSnapshot.responseSound === 'spark' && workspaceSnapshot.soundEnabled === false);
     advertised = "99.0.0";
     await page.reload();
     await page.getByText("Update available", {exact: true}).waitFor();
@@ -848,7 +893,7 @@ const assert = require("node:assert/strict");
     assert.equal(calls.filter(method => method === "turn/start").length, 2);
     assert(calls.includes("write"));
     console.log(
-      "PASS login, history, Markdown, model picker, project file edit, send, streaming, queue, blocking questions, attachments, appearance and logout",
+      "PASS login, history, Markdown, model picker, project file edit, send, streaming, queue, blocking questions, attachments, five notification sounds, appearance and logout",
     );
   } catch (e) {
     console.error((await page.locator("body").innerText()).slice(0, 2000));

@@ -65,7 +65,7 @@ class ChatController extends ChangeNotifier {
       (capabilities['accessModes'] as List?)
           ?.whereType<String>()
           .where(
-            (mode) => const ['host', 'ask', 'read-only', 'full'].contains(mode),
+            (mode) => const ['host', 'ask', 'auto-review', 'read-only', 'full'].contains(mode),
           )
           .toList() ??
       ['host'];
@@ -195,6 +195,7 @@ class ChatController extends ChangeNotifier {
         : null;
   }
 
+  String get defaultEffort => str(_effortModel?['defaultReasoningEffort']);
   List<String> get efforts => [
     for (final item in rows(_effortModel?['supportedReasoningEfforts']))
       if (str(item['reasoningEffort'] ?? item['effort']).isNotEmpty)
@@ -1858,7 +1859,7 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> addAttachment(String name, String mime, Uint8List bytes) async {
+  Future<void> addAttachment(String name, String mime, Uint8List bytes, {String? thumbnail}) async {
     if (!signedIn) throw const BridgeException('Sign in to attach a file.');
     if (selected?['archived'] == true) {
       throw const BridgeException('Restore this chat before attaching a file.');
@@ -1886,7 +1887,7 @@ class ChatController extends ChangeNotifier {
       }
       attachments = [
         ...attachments,
-        {...result, 'previewBytes': bytes},
+        {...result, 'previewBytes': bytes, if (thumbnail != null) 'thumbnail': thumbnail},
       ];
     } on SessionExpired catch (error) {
       if (_session == session) await _clear(error.message);

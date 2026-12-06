@@ -1,0 +1,1 @@
+Choose reasoning effort with the composer slider, switch models in the popover, review access choices, and preview attached images before sending.

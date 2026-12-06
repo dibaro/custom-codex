@@ -5,11 +5,17 @@ import { Broker } from '../broker.mjs';
 
 test('named access presets expand to supported app-server policies', () => {
   assert.deepEqual(mobileOptions('thread/start', { mobileMode: 'codex', accessMode: 'ask' }),
-    { approvalPolicy: 'on-request', sandbox: 'workspace-write', historyMode: 'legacy' });
+    { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write', historyMode: 'legacy' });
   assert.deepEqual(mobileOptions('turn/start', { mobileMode: 'codex', accessMode: 'full' }),
     { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } });
   assert.deepEqual(mobileOptions('thread/resume', { mobileMode: 'codex', accessMode: 'read-only', threadId: 't' }),
-    { threadId: 't', approvalPolicy: 'on-request', sandbox: 'read-only' });
+    { threadId: 't', approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' });
+  for (const method of ['thread/start', 'thread/resume', 'thread/fork', 'turn/start']) {
+    const auto = mobileOptions(method, { mobileMode:'codex', accessMode:'auto-review' });
+    assert.equal(auto.approvalPolicy, 'on-request');
+    assert.equal(auto.approvalsReviewer, 'auto_review');
+    assert.equal(auto.sandbox ?? auto.sandboxPolicy.type, method === 'turn/start' ? 'workspaceWrite' : 'workspace-write');
+  }
   assert.throws(() => mobileOptions('turn/steer', { mobileMode: 'chat' }), /next turn/);
   assert.throws(() => mobileOptions('thread/start', { accessMode: 'anything' }), /Invalid/);
 });
@@ -42,7 +48,7 @@ test('broker expands owner-selected controls while rejecting raw configuration b
 
 test('phone forks apply named access and defer inherited goal continuation', () => {
   assert.deepEqual(mobileOptions('thread/fork', { threadId: 'desktop', mobileMode: 'codex', accessMode: 'ask', excludeTurns: true }),
-    { threadId: 'desktop', excludeTurns: true, deferGoalContinuation: true, approvalPolicy: 'on-request', sandbox: 'workspace-write' });
+    { threadId: 'desktop', excludeTurns: true, deferGoalContinuation: true, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write' });
   const chat = mobileOptions('thread/fork', { threadId: 'desktop', mobileMode: 'chat', accessMode: 'full', deferGoalContinuation: false });
   assert.equal(chat.sandbox, 'read-only'); assert.equal(chat.approvalPolicy, 'never');
   assert.equal(chat.deferGoalContinuation, true); assert.equal(chat.historyMode, undefined);

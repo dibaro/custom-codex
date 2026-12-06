@@ -91,7 +91,7 @@ const assert = require("node:assert/strict");
           user: { id: "1", username: "reader" },
           capabilities: {
             projectFiles: true,
-            accessModes: ["host", "read-only"],
+            accessModes: ["host", "ask", "auto-review", "read-only"],
           },
         });
       if (p === "/v1/projects")
@@ -176,7 +176,7 @@ const assert = require("node:assert/strict");
             pendingRequests: [],
           },
           "model/list": { data: [
-            { id: "test", displayName: "Test model", supportedReasoningEfforts: [{ reasoningEffort: "high" }] },
+            { id: "test", displayName: "Test model", defaultReasoningEffort:"medium", supportedReasoningEfforts: ["low","medium","high"].map(reasoningEffort => ({reasoningEffort})) },
             { id: "other", displayName: "Other model" },
           ] },
           "thread/loaded/list": { data: [] },
@@ -442,13 +442,21 @@ const assert = require("node:assert/strict");
       assert.equal(color, "rgb(217, 169, 252)");
     }
     await button("Options").click();
-    await page.getByRole("button", {name: /^Model, /}).click();
-    await button("Back to options").click();
+    const slider = page.getByRole("slider", {name:"Reasoning effort",exact:true});
     const selectedOptions = button("Options").filter({hasText:"Test model"}).filter({hasText:"High"});
     await page.getByRole("button", {name: /^Model, /}).click();
     await button("Test model").click();
-    await page.getByRole("button", {name: /^Reasoning effort, /}).click();
-    await button("high").click();
+    await button("Reset reasoning effort").click();
+    await page.waitForFunction(() => workspaceSnapshot.effort === "");
+    const boundsSlider = await slider.boundingBox();
+    await page.mouse.move(boundsSlider.x + 14, boundsSlider.y + boundsSlider.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(boundsSlider.x + boundsSlider.width - 14, boundsSlider.y + boundsSlider.height / 2, {steps:6});
+    await page.mouse.up();
+    await page.waitForFunction(() => workspaceSnapshot.effort === "high");
+    await slider.focus();
+    await slider.press("End");
+    await page.waitForFunction(() => workspaceSnapshot.effort === "high");
     await button("Close").click();
     await selectedOptions.waitFor();
     await button("Options").click();
@@ -516,14 +524,18 @@ const assert = require("node:assert/strict");
     await checkBrandMark();
     assert.equal(await prompt.getAttribute("placeholder"), "Work with Codex");
     await button("Access, Host policy").click();
+    await button("Learn more").click();
+    await button("Approve for me").click();
+    await button("Access, Approve for me").click();
     await button("Read only").click();
     await button("Access, Read only").click();
     await button("Host policy").click();
     await button("Options").click();
     await page.getByRole("button", {name: /^Model, /}).click();
     await button("Test model").click();
-    await page.getByRole("button", {name: /^Reasoning effort, /}).click();
-    await button("high").click();
+    await slider.focus();
+    await slider.press("End");
+    await page.waitForFunction(() => workspaceSnapshot.effort === "high");
     await button("Close").click();
     await selectedOptions.waitFor();
     for (const width of [1600, 960, 360]) {
@@ -553,16 +565,12 @@ const assert = require("node:assert/strict");
     await button("Fix a problem").click();
     assert.equal(await prompt.inputValue(), "Help me investigate and fix ");
     assert(await prompt.evaluate(input => document.activeElement === input));
-    await button("Options").click();
-    await page.getByRole("button", {name: /^Mode, /}).click();
-    await button("Chat").click();
-    await button("Close").click();
+    await button("Access, Host policy").click();
+    await button("Switch to Chat mode").click();
     await button("Make a plan").click();
     assert.equal(await prompt.inputValue(), "Help me make a plan for ");
-    await button("Options").click();
-    await page.getByRole("button", {name: /^Mode, /}).click();
-    await button("Codex").click();
-    await button("Close").click();
+    await button("Access, Read only").click();
+    await button("Switch to Codex mode").click();
     await page.context().grantPermissions(["clipboard-read","clipboard-write"], {origin:"https://workspace.test"});
     await page.evaluate(async (png) => {
       const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
@@ -570,6 +578,7 @@ const assert = require("node:assert/strict");
     }, clipboardPng);
     await prompt.fill("Test message");
     await prompt.press("Control+v");
+    await page.getByTestId("attachment-thumbnail").waitFor();
     await button("clipboard.png").click();
     await page.getByRole('dialog').locator('img[src^="data:image/png;base64,"]').waitFor({state:'attached'});
     await button("Close").click();
@@ -756,7 +765,13 @@ const assert = require("node:assert/strict");
     const firstPassage = page.getByText("Earlier reply 31", {exact:true});
     await firstPassage.waitFor();
     await firstPassage.hover();
+    await firstPassage.evaluate(el => {
+      let list = el.parentElement;
+      while (list && !["auto","scroll"].includes(getComputedStyle(list).overflowY)) list = list.parentElement;
+      window.historyWheelFinished = new Promise(resolve => list.addEventListener("scrollend", resolve, {once:true}));
+    });
     await page.mouse.wheel(0, 900);
+    await page.evaluate(() => window.historyWheelFinished.then(() => true));
     const passage = page.getByText("Earlier reply 43", {exact:true});
     await passage.waitFor();
     await passage.evaluate(el => el.scrollIntoView({block:"center"}));

@@ -140,12 +140,13 @@ void emit() {
       'models': s.models,
       'effort': s.effort,
       'efforts': s.efforts,
+      'defaultEffort': s.defaultEffort,
       'capabilities': s.capabilities,
       'draft': s.draft,
       'composerVersion': s.composerVersion,
       'attachments': [
         for (final a in s.attachments)
-          {'id': a['id'], 'name': a['name'], 'mime': a['mimeType']},
+          {'id': a['id'], 'name': a['name'], 'mime': a['mimeType'], if (a['thumbnail'] != null) 'thumbnail': a['thumbnail']},
       ],
       'entries': [
         for (final e in entries.skip(hiddenEntries))
@@ -452,13 +453,14 @@ void main() {
       return jsonEncode({'error': e.toString()}).toJS;
     }
   })().toJS).toJS;
-  upload = ((JSString name, JSString mime, JSUint8Array data) => (() async {
+  upload = ((JSString name, JSString mime, JSUint8Array data, JSString? thumbnail) => (() async {
     try {
       final bytes = data.toDart;
       await session.addAttachment(
         name.toDart,
         lookupMimeType(name.toDart, headerBytes: bytes) ?? mime.toDart,
         bytes,
+        thumbnail: thumbnail?.toDart,
       );
       return null;
     } catch (error) {

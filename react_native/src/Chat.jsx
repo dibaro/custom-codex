@@ -5,7 +5,8 @@ import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
 import { listenForImagePaste } from "./connection";
 import useChatScroll from "./useChatScroll";
 import NewChat from "./NewChat";
-import { AttachmentPicker, AttachmentStrip, ConversationOptions, ComposerToolbar } from "./ComposerTools";
+import { AttachmentPicker, AttachmentStrip, ComposerToolbar } from "./ComposerTools";
+import { ComposerPopover } from "./ComposerPopover";
 import { Message, Request } from "./messages";
 
 function MessageSeparator() {
@@ -17,7 +18,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
     [draft, D] = useState(s.draft),
     [menu, M] = useState(""),
     [picking, P] = useState(false);
-  const input = useRef(null);
+  const input = useRef(null), accessAnchor = useRef(null), modelAnchor = useRef(null);
   const [edit, setEdit] = useState(null);
   const editBusy = useRef(false);
   async function resend() {
@@ -146,7 +147,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
           {s.canSteer && <Button quiet disabled={!canSubmit(draft)} onPress={() => chatAct("send", {text:draft, steer:true})}>Steer</Button>}
           {s.canQueue && <Button quiet disabled={!canSubmit(draft)} onPress={() => submit(draft)}>Queue</Button>}
         </Row>}
-      <ComposerToolbar s={s} model={modelDisplay} effort={effortLabel} picking={picking}
+      <ComposerToolbar accessAnchor={accessAnchor} modelAnchor={modelAnchor} s={s} model={modelDisplay} effort={effortLabel} picking={picking}
         attach={() => M("attach")} options={() => M("options")} access={() => M("access")}
         submit={() => submit(draft)} sendEnabled={canSubmit(draft)} stop={() => chatAct("stop")}/>
     </View>
@@ -302,7 +303,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
           </Row>
         </Sheet>
       )}
-      {(menu === "options" || menu === "access") && <ConversationOptions initialSection={menu === "access" ? "access" : null} s={s} models={modelOptions} apply={chatAct} close={() => M("")} />}
+      {(menu === "options" || menu === "access") && <ComposerPopover initial={menu === "access" ? "access" : "effort"} anchor={menu === "access" ? accessAnchor : modelAnchor} modelDisplay={modelDisplay} s={s} models={modelOptions} apply={chatAct} close={() => M("")} />}
       {menu === "attach" && <AttachmentPicker close={() => M("")} choose={attach}
         maxBytes={s.capabilities.maxUploadBytes ?? 20 * 1024 * 1024} />}
     </View>

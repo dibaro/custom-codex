@@ -34,6 +34,26 @@ async function uploadFiles(files, params) {
     attaching = false;
   }
 }
+async function attachmentThumbnail(buffer, mime) {
+  if (!/^image\/(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(mime)) return null;
+  const url = URL.createObjectURL(new Blob([buffer], {type:mime}));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 192 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/webp", 0.75);
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function readAndUploadFiles(files, params) {
   const limit =
     workspaceSnapshot.capabilities.maxUploadBytes ?? 20 * 1024 * 1024;
@@ -65,10 +85,14 @@ async function readAndUploadFiles(files, params) {
     checkSelection(params);
     if (!buffer.byteLength || buffer.byteLength > limit)
       throw Error("Invalid attachment size.");
+    const mime = file.type || file.mime || "application/octet-stream";
+    const thumbnail = await attachmentThumbnail(buffer, mime);
+    checkSelection(params);
     const error = await window.uploadWorkspaceFile(
       file.name,
-      file.type || file.mime || "application/octet-stream",
+      mime,
       new Uint8Array(buffer),
+      thumbnail,
     );
     if (typeof error === "string") throw Error(error);
   }

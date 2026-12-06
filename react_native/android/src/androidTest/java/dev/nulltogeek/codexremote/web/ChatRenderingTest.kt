@@ -469,7 +469,7 @@ class ChatRenderingTest {
                 activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
                   selected:null,entries:[],active:false,sending:false,reading:false,older:false,
                   connected:false,canSend:true,chatError:null,uncertain:false,mode:"codex",
-                  models:[{id:"sample",displayName:"Sample model"}],model:"sample",effort:"high"}))""", null)
+                  models:[{id:"sample",displayName:"Sample model"}],model:"sample",effort:"high",efforts:["low","medium","high"],canModel:true}))""", null)
             }
             val newChatDeadline = SystemClock.elapsedRealtime() + 10000
             var newChatVisible = false
@@ -493,8 +493,10 @@ class ChatRenderingTest {
             onView(withText("Close")).perform(click())
             onView(withContentDescription("Options")).perform(click())
             onView(withContentDescription("Model, Sample model")).check(matches(isDisplayed()))
-            onView(withContentDescription("Reasoning effort, high")).check(matches(isDisplayed()))
-            onView(withText("Close")).perform(click())
+            onView(withContentDescription("Reasoning effort, High")).check(matches(isDisplayed()))
+            onView(withContentDescription("Model, Sample model")).perform(click())
+            onView(withText("Select model")).check(matches(isDisplayed()))
+            onView(withContentDescription("Close")).perform(click())
             onView(withContentDescription("Fix a problem")).perform(click())
             onView(withText("Help me investigate and fix ")).check(matches(isDisplayed()))
             val dir = File(ctx.cacheDir, "captured-photos").apply { mkdirs() }

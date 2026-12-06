@@ -446,6 +446,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         mutable.update { it.copy(updateChecking = true, updateMessage = if (automatic) it.updateMessage else "Checking for updates…") }
         accountScope.launch(Dispatchers.IO) {
             try {
+                val appUpdateChannel = if (BuildConfig.DEBUG) "debug" else "release"
                 val update = parseAppUpdate(rpc.get("/v1/app-update?channel=$appUpdateChannel"), BuildConfig.APPLICATION_ID, android.os.Build.VERSION.SDK_INT)
                 val available = update.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
                 val cached = available?.let { java.io.File(getApplication<Application>().cacheDir, "apk-updates/${it.sha256}.apk") }

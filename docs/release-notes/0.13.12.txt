@@ -1,0 +1,1 @@
+Attach files and images while live chat reconnects. Uploads stay with the same draft across reconnects, and failed transfers show the upload error.

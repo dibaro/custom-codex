@@ -1,3 +1,4 @@
+import { configuredBrowserOrigin, sessionToken } from './browser-session.mjs';
 import { randomBytes, scrypt, scryptSync, createHash, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, statSync, existsSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -54,7 +55,8 @@ export function loginAccount(accountFile, initialLoginFile, username) {
 }
 
 export function createAuthentication(account, { now = Date.now, sessionLifetimeMs = 30 * 24 * 60 * 60 * 1000,
-  failureWindowMs = 10 * 60 * 1000, maxFailures = 10, maxSessions = 32, persistAccount } = {}) {
+  failureWindowMs = 10 * 60 * 1000, maxFailures = 10, maxSessions = 32, browserOrigin, persistAccount } = {}) {
+  browserOrigin = configuredBrowserOrigin(browserOrigin);
   const sessions = new Map(), failures = new Map();
   let checking = 0, changing = false;
   function expire() {
@@ -67,10 +69,9 @@ export function createAuthentication(account, { now = Date.now, sessionLifetimeM
     for (const close of session?.connections ?? []) close();
   }
   function authenticate(req) {
-    if (req.headers.origin) return null;
-    const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '');
-    if (!match) return null;
-    const key = digest(match[1]), session = sessions.get(key);
+    const token = sessionToken(req, browserOrigin);
+    if (!token) return null;
+    const key = digest(token), session = sessions.get(key);
     if (!session) return null;
     if (session.expiresAt <= now()) { revoke(key); return null; }
     return { key, ...session };
@@ -98,7 +99,7 @@ export function createAuthentication(account, { now = Date.now, sessionLifetimeM
     failures.delete(source);
   }
   return {
-    authenticate, expire, canChangePassword: Boolean(persistAccount),
+    authenticate, expire, browserOrigin, canChangePassword: Boolean(persistAccount),
     async login(body, source) {
       // A proxy address intentionally shares one limit; forwarded headers cannot bypass it.
       await verify(body?.username, body?.password, source);

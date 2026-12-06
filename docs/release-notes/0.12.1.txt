@@ -1,0 +1,1 @@
+Open the sidebar and choose App updates. On Android, you can follow the update check, see the download percentage and total size, and install the verified APK. Browser APK downloads also show progress.

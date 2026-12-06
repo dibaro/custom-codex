@@ -1,0 +1,1 @@
+The gold Custom Codex logo pulses during startup, sign-in, chat and file loading, and app updates. Download percentages remain visible. Reduced motion keeps the logo still.

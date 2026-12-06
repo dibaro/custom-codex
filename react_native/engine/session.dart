@@ -1,0 +1,494 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:typed_data';
+
+import 'package:codexremote_flutter/chat/controller.dart';
+import 'package:codexremote_flutter/chat/models.dart';
+import 'package:codexremote_flutter/device_store.dart';
+import 'package:codexremote_flutter/file_actions_web.dart';
+import 'package:codexremote_flutter/transport.dart';
+import 'package:mime/mime.dart';
+import 'package:uuid/uuid.dart';
+
+@JS('receiveWorkspaceState')
+external void publish(JSString json);
+@JS('workspaceCommand')
+external set command(JSFunction function);
+@JS('uploadWorkspaceFile')
+external set upload(JSFunction function);
+
+final session = ChatController();
+String theme = 'binance';
+String motion = 'fast';
+const sidebarSections = ['projects', 'recent'];
+final sidebarExpanded = <String, bool>{};
+const sidebarKeys = ['desktopWidth', 'drawerWidth', 'projects', 'recent'];
+String sidebarOwner = '';
+Json sidebarLayout = {};
+void selectSidebarOwner(String owner) {
+  if (owner == sidebarOwner) return;
+  sidebarOwner = owner;
+  final layout = sidebarLayout = {};
+  if (owner.isEmpty) return;
+  Future.wait(sidebarKeys.map((key) async {
+    final raw = await DeviceStore.value(owner, 'sidebar:$key');
+    if (raw != null && !layout.containsKey(key)) {
+      final value = jsonDecode(raw);
+      if (key.endsWith('Width') ? value is int : value is List && value.every((v) => v is String)) {
+        layout[key] = value;
+      }
+    }
+  })).then((_) { if (identical(layout, sidebarLayout)) emit(); }).catchError((Object _) {});
+}
+const streamIntervals = {
+  'slow': 100,
+  'normal': 50,
+  'fast': 24,
+  'very fast': 16,
+};
+void setMotion(String value) {
+  motion = streamIntervals.containsKey(value) ? value : 'fast';
+  session.streamInterval = Duration(milliseconds: streamIntervals[motion]!);
+}
+
+String displayedThread = '';
+const historyBatch = 64;
+String? firstDisplayedId;
+int hiddenEntries = 0;
+bool localDraftEdit = false;
+
+Json summary(Json chat) => {
+  'id': chat['id'],
+  'title': threadTitle(chat),
+  'archived': chat['archived'] == true,
+  'pinned': session.isPinned(chat),
+  'running': session.isChatRunning(chat),
+  'pending': session.hasPending(str(chat['id'])),
+  'projectId': projectFor(chat, session.projects, session.assignments),
+};
+
+void emit() {
+  if (localDraftEdit) return;
+  final s = session;
+  selectSidebarOwner(s.signedIn ? jsonEncode(['sidebar', s.bridge.origin, s.user?['id'] ?? s.username]) : '');
+  final entries = s.timeline.entries.values
+      .where((entry) => entry.visible)
+      .toList();
+  if (displayedThread != s.threadId || entries.isEmpty) {
+    displayedThread = s.threadId;
+    firstDisplayedId = null;
+    hiddenEntries = 0;
+  }
+  if (entries.isNotEmpty) {
+    // Limit only the initial history. Appending a live item must never evict a row being read.
+    if (firstDisplayedId == null) {
+      hiddenEntries = (entries.length - historyBatch).clamp(0, entries.length);
+    } else if (hiddenEntries >= entries.length ||
+        entries[hiddenEntries].id != firstDisplayedId) {
+      final anchor = entries.indexWhere((e) => e.id == firstDisplayedId);
+      hiddenEntries = anchor >= 0
+          ? anchor
+          : hiddenEntries.clamp(0, entries.length - 1);
+    }
+    firstDisplayedId = entries[hiddenEntries].id;
+  }
+  publish(
+    jsonEncode({
+      'starting': s.starting,
+      'signedIn': s.signedIn,
+      'signingIn': s.signingIn,
+      'connected': s.connected,
+      'username': s.username,
+      'accountId': s.user?['id'],
+      'error': s.signInError,
+      'notice': s.notice,
+      'theme': theme,
+      'motion': motion,
+      'sidebarExpanded': sidebarExpanded,
+      'sidebarLayout': sidebarLayout,
+      'projects': s.projects,
+      'projectId': s.projectId,
+      'chats': s.visibleChats.map(summary).toList(),
+      'recent': s.recentChats.take(10).map(summary).toList(),
+      'selected': s.selected == null ? null : summary(s.selected!),
+      'next': s.nextPage != null,
+      'older': hiddenEntries > 0 || s.timeline.older != null,
+      'archived': s.archived,
+      'pinnedOnly': s.pinnedOnly,
+      'agentOnly': s.agentOnly,
+      'listing': s.listing,
+      'loadingProjects': s.loadingProjects,
+      'catalogueError': s.catalogueError,
+      'projectError': s.projectError,
+      'reading': s.reading,
+      'chatError': s.chatError,
+      'sending': s.sending,
+      'uploading': s.uploading,
+      'active': s.active,
+      'stopping': s.stopping,
+      'uncertain': s.uncertain,
+      'canSend': s.canSend,
+      'canQueue': s.canQueue,
+      'canSteer': s.canSteer,
+      'canModel': s.canChangeModelOptions,
+      'canMode': s.canChangeModeOrAccess,
+      'mode': s.mode,
+      'access': s.effectiveAccess,
+      'accessModes': s.accessModes,
+      'model': s.model,
+      'models': s.models,
+      'effort': s.effort,
+      'efforts': s.efforts,
+      'capabilities': s.capabilities,
+      'draft': s.draft,
+      'composerVersion': s.composerVersion,
+      'attachments': [
+        for (final a in s.attachments)
+          {'id': a['id'], 'name': a['name'], 'mime': a['mimeType']},
+      ],
+      'entries': [
+        for (final e in entries.skip(hiddenEntries))
+          {
+            'id': e.id,
+            'type': e.type,
+            'text': e.text,
+            'turn': e.turn,
+            'streaming':
+                e.streaming &&
+                s.active &&
+                !s.timeline.finished.contains(e.turn) &&
+                (s.timeline.active.isEmpty || s.timeline.active == e.turn),
+            'command': e.raw['command'],
+            if (e.type == 'commandExecution') ...{
+              'exitCode': e.raw['exitCode'],
+              'commandRunning': e.raw['status'] == 'inProgress' &&
+                  s.active && !s.timeline.finished.contains(e.turn) &&
+                  (s.timeline.active.isEmpty || s.timeline.active == e.turn),
+            },
+            if (e.type == 'userMessage')
+              'editAttachments': [
+                for (final (index, part) in rows(e.raw['content']).indexed)
+                  if (part['type'] != 'text')
+                    {'index': index, 'name': sentInputName(part)},
+              ],
+            'status': e.raw['deliveryStatus'] ?? e.raw['status'],
+            'questions': e.raw['delivery'] == 'async'
+                ? e.raw['questions']
+                : null,
+            'answered': s.hasAnsweredAsyncQuestion(e),
+            'files': [
+              for (final f in e.files) {'name': f.name, 'filename': f.filename, 'image': f.image,
+                if (e.type != 'userMessage' && !f.source.startsWith('data:') && !f.source.startsWith('https:'))
+                  'source': f.source},
+            ],
+          },
+      ],
+      'pending': s.pending,
+      'queue': [
+        for (final q in s.queuedMessages)
+          {
+            'id': q.id,
+            'text': q.preview,
+            'state': q.state,
+            'detail': q.detail,
+            'inFlight': q.inFlight,
+          },
+      ],
+      'apkVersion': Bridge.webApkVersion,
+    }).toJS,
+  );
+}
+
+Future<Object?> execute(String operation, Json p) async {
+  final s = session;
+  if (p.containsKey('_account') &&
+      p['_account'] != (s.user?['id'] ?? s.username)) {
+    throw StateError('The signed-in account changed.');
+  }
+  if (p.containsKey('_thread') && p['_thread'] != s.threadId) {
+    throw StateError('Select the conversation again.');
+  }
+  Json chat() => [
+    if (s.selected != null) s.selected!,
+    ...s.chats,
+    ...s.recentChats,
+  ].firstWhere((c) => c['id'] == p['id']);
+  Entry entry() =>
+      s.timeline.entries[p['item']] ??
+      (throw StateError('Open the message again.'));
+  Json attachment() => s.attachments[p['index'] as int];
+  switch (operation) {
+    case 'snapshot':
+      emit();
+    case 'login':
+      await s.signIn(
+        s.endpoint,
+        p['name'],
+        p['password'],
+        signup: p['signup'] == true,
+      );
+    case 'logout':
+      await s.signOut();
+    case 'password':
+      await s.changePassword(p['old'], p['password']);
+    case 'reconnect':
+      s.reconnect();
+    case 'theme':
+      theme = p['value'];
+      await DeviceStore.put('device', 'appearance', theme);
+      emit();
+    case 'motion':
+      setMotion(p['value']);
+      await DeviceStore.put('device', 'motion', motion);
+      emit();
+    case 'sidebarLayout':
+      final key = p['key'] as String;
+      final value = p['value'];
+      if (sidebarOwner.isEmpty || !sidebarKeys.contains(key) ||
+          (key.endsWith('Width') ? value is! int || value < 100 || value > 560
+              : value is! List || !value.every((id) => id is String))) {
+        throw ArgumentError('Invalid sidebar preference');
+      }
+      final owner = sidebarOwner;
+      sidebarLayout[key] = value;
+      emit();
+      await DeviceStore.put(owner, 'sidebar:$key', jsonEncode(value));
+    case 'toggleSidebarSection':
+      final section = p['section'] as String;
+      if (!sidebarSections.contains(section))
+        throw ArgumentError.value(section);
+      final expanded = !(sidebarExpanded[section] ?? true);
+      sidebarExpanded[section] = expanded;
+      emit();
+      await DeviceStore.put('device', 'sidebar:$section', expanded.toString());
+    case 'dismiss':
+      s.show(null);
+    case 'refresh':
+      await s.refreshSidebar();
+      if (s.archived) await s.loadCatalogue(refreshProjects: false);
+    case 'more':
+      await s.loadCatalogue(more: true);
+    case 'older':
+      if (s.reading) return null;
+      final thread = s.threadId;
+      if (hiddenEntries == 0) await s.olderHistory();
+      if (s.threadId != thread) return null;
+      final visible = s.timeline.entries.values
+          .where((e) => e.visible)
+          .toList();
+      if (visible.isNotEmpty) {
+        hiddenEntries = (hiddenEntries - historyBatch).clamp(
+          0,
+          visible.length - 1,
+        );
+        firstDisplayedId = visible[hiddenEntries].id;
+      }
+      emit();
+    case 'filter':
+      s.filter(
+        p['query'] ?? '',
+        p['archived'] == true,
+        pinned: p['pinned'] == true,
+        agents: p['agents'] == true,
+      );
+    case 'project':
+      s.chooseProject(p['id']);
+    case 'projectKey':
+      return const Uuid().v4();
+    case 'saveProject':
+      await s.saveProject(
+        p['name'],
+        project: p['id'],
+        key: p['key'],
+        folders: List<String>.from(p['folders']),
+      );
+    case 'file':
+      return await s.bridge.json('POST', '/v1/files', body: object(p['body']));
+    case 'new':
+      s.newChat();
+    case 'open':
+      await s.openChat(chat());
+    case 'pin':
+      final c = chat();
+      await s.setPinned(c, !s.isPinned(c));
+    case 'rename':
+      await s.updateChat(chat(), 'thread/name/set', {'name': p['name']});
+    case 'move':
+      await s.updateChat(chat(), 'thread/metadata/update', {
+        'projectId': p['projectId'],
+      });
+    case 'archive':
+      final c = chat();
+      await s.updateChat(
+        c,
+        c['archived'] == true ? 'thread/unarchive' : 'thread/archive',
+      );
+    case 'delete':
+      await s.updateChat(chat(), 'thread/delete');
+    case 'draft':
+      // The focused React input owns typing. Rebuilding the timeline on each keystroke
+      // also sends all its Markdown over the Android message port unnecessarily.
+      localDraftEdit = true;
+      try {
+        s.updateDraft(p['text']);
+      } finally {
+        localDraftEdit = false;
+      }
+    case 'editMessage':
+      await s.editMessage(
+        entry(),
+        p['text'],
+        (p['removed'] as List).cast<int>().toSet(),
+      );
+    case 'send':
+      s.updateDraft(p['text']);
+      if (s.canQueue && p['steer'] != true) {
+        await s.queueDraft();
+      } else {
+        await s.send(steer: p['steer'] == true);
+      }
+    case 'queue':
+      await s.updateQueuedMessage(p['id'], retry: p['retry'] == true);
+    case 'stop':
+      await s.stop();
+    case 'ack':
+      s.acknowledgeHistory();
+    case 'mode':
+      s.chooseMode(p['value']);
+    case 'model':
+      s.chooseModel(p['value']);
+    case 'effort':
+      s.chooseEffort(p['value']);
+    case 'access':
+      s.chooseAccess(p['value']);
+    case 'respond':
+      final req = s.pending.firstWhere((r) => r['requestId'] == p['id']);
+      if (!await s.respond(req, object(p['result'])))
+        throw StateError('Response was not accepted.');
+    case 'asyncAnswer':
+      await s.answerAsyncQuestion(entry(), p['text']);
+    case 'removeAttachment':
+      s.removeAttachment(attachment());
+    case 'preview':
+    case 'download':
+    case 'external':
+      late String name;
+      late Uint8List bytes;
+      String? mime;
+      if (p.containsKey('item')) {
+        final e = entry();
+        if (p.containsKey('outputPath')) {
+          final path = p['outputPath'] as String;
+          if (e.type != 'agentMessage' || operation != 'download' ||
+              path.isEmpty || path.length > 4096 ||
+              RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch(path)) {
+            throw StateError('Invalid output file.');
+          }
+          name = path.split('/').last;
+          bytes = await s.artifact(e, Artifact(name, path, false));
+        } else {
+          final f = e.files[p['index'] as int];
+          name = f.filename;
+          bytes = await s.artifact(e, f);
+        }
+      } else {
+        final a = attachment();
+        name = a['name'];
+        mime = a['mimeType'];
+        if (a['previewBytes'] != null) {
+          bytes = a['previewBytes'];
+        } else {
+          final input = object(a['input']);
+          final part = Entry({
+            'type': 'userMessage',
+            'content': [input],
+          }, '');
+          if (part.files.isNotEmpty) {
+            bytes = await s.artifact(part, part.files.first);
+          } else {
+            bytes = Uint8List.fromList(utf8.encode(readable(input)));
+            mime = 'text/plain';
+          }
+        }
+      }
+      mime ??=
+          lookupMimeType(name, headerBytes: bytes) ??
+          'application/octet-stream';
+      if (operation == 'preview') {
+        if (mime.startsWith('image/'))
+          return {'image': 'data:$mime;base64,${base64Encode(bytes)}'};
+        final sample = bytes.take(32768).toList();
+        if (mime.startsWith('text/') ||
+            (!sample.contains(0) &&
+                utf8
+                        .decode(sample, allowMalformed: true)
+                        .split('\uFFFD')
+                        .length <
+                    4)) {
+          return {
+            'text': utf8.decode(sample, allowMalformed: true),
+            'truncated': sample.length < bytes.length,
+          };
+        }
+        return {'mime': mime};
+      }
+      await handleFile(name, mime, bytes, preview: operation == 'external');
+    case 'updateInfo':
+      return await s.bridge.json('GET', '/downloads/web.json');
+    default:
+      throw UnsupportedError(operation);
+  }
+  return null;
+}
+
+void main() {
+  command = ((JSString op, JSString args) => (() async {
+    try {
+      return jsonEncode({
+        'value': await execute(op.toDart, jsonDecode(args.toDart)),
+      }).toJS;
+    } catch (e) {
+      return jsonEncode({'error': e.toString()}).toJS;
+    }
+  })().toJS).toJS;
+  upload = ((JSString name, JSString mime, JSUint8Array data) => (() async {
+    try {
+      final bytes = data.toDart;
+      await session.addAttachment(
+        name.toDart,
+        lookupMimeType(name.toDart, headerBytes: bytes) ?? mime.toDart,
+        bytes,
+      );
+      return null;
+    } catch (error) {
+      return error.toString().toJS;
+    }
+  })().toJS).toJS;
+  session.addListener(emit);
+  setMotion('fast');
+  for (final section in sidebarSections) {
+    DeviceStore.value('device', 'sidebar:$section')
+        .then((stored) {
+          if (!sidebarExpanded.containsKey(section) && stored == 'false') {
+            sidebarExpanded[section] = false;
+            emit();
+          }
+        })
+        .catchError((Object _) {});
+  }
+  DeviceStore.value('device', 'motion')
+      .then((v) {
+        setMotion(v ?? 'fast');
+        emit();
+      })
+      .catchError((Object _) {});
+  DeviceStore.value('device', 'appearance')
+      .then((v) {
+        theme = v ?? 'binance';
+        emit();
+      })
+      .catchError((Object _) {});
+  emit();
+  unawaited(session.start());
+}

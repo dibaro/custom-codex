@@ -13,12 +13,12 @@ export function assertPublishableUpdate(current, next) {
   throw Error(`Increase versionCode above ${current.versionCode} before publishing a changed APK; installed apps cannot discover an update with the same or lower build number`);
 }
 
-export function updateManifest(directory, channel) {
-  if (!Object.hasOwn(applications, channel)) throw Error('Invalid channel');
+export function updateManifest(directory, channel, channelApplications = applications) {
+  if (!Object.hasOwn(channelApplications, channel)) throw Error('Invalid channel');
   const path = join(directory, channel + '.json'), stat = lstatSync(path);
   if (!stat.isFile() || stat.size > 65536) throw Error('Invalid manifest');
   const raw = JSON.parse(readFileSync(path, 'utf8'));
-  if (raw.applicationId !== applications[channel] || !Number.isSafeInteger(raw.versionCode) || raw.versionCode < 1 ||
+  if (raw.applicationId !== channelApplications[channel] || !Number.isSafeInteger(raw.versionCode) || raw.versionCode < 1 ||
       typeof raw.versionName !== 'string' || !raw.versionName.length || raw.versionName.length > 80 ||
       !/^[a-f0-9]{64}$/.test(raw.sha256) || !Number.isSafeInteger(raw.size) || raw.size < 1 || raw.size > MAX_APK_BYTES ||
       !Number.isSafeInteger(raw.minSdk) || raw.minSdk < 30 || typeof raw.notes !== 'string' || raw.notes.length > 8000)

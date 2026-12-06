@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212121">
+  <meta name="description" content="Work with your projects and chats in Custom Codex.">
+  <title>Custom Codex</title>
+  <!-- CanvasKit uses these assets before drawing its first frame. -->
+  <link rel="preload" href="assets/FontManifest.json" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/Roboto.woff2" as="fetch" crossorigin fetchpriority="low">
+  <link rel="preload" href="assets/assets/fonts/Roboto-Italic.woff2" as="fetch" crossorigin fetchpriority="low">
+  <style>html,body{height:100%;margin:0;background:#fff;color:#171717}#loading{position:absolute;inset:0;display:grid;place-items:center;font:16px system-ui,sans-serif}@media(prefers-color-scheme:dark){html,body{background:#212121;color:#ececec}}</style>
+</head>
+<body>
+  <div id="loading" role="status">Loading Custom Codex…</div>
+  <script>
+    window.addEventListener('flutter-first-frame', () => document.getElementById('loading')?.remove());
+  </script>
+  <script src="file_actions.js"></script>
+  <script>{{flutter_bootstrap_js}}</script>
+</body>
+</html>

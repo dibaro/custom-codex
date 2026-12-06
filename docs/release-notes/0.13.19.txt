@@ -1,0 +1,1 @@
+Open canvas brings a borderless conversation, tinted user messages, and a compact floating composer. Each shell command has its own activity row with live status and a separate output view.

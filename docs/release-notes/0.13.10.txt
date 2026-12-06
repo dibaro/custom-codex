@@ -1,0 +1,1 @@
+Your selected model and reasoning effort now appear in the chat composer. The message box is borderless, including while you type.

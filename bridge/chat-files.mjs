@@ -1,3 +1,5 @@
+import { outputCitations } from './output-citations.js';
+import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { executeFileOperation } from './workspace-files.mjs';
 const failure = (status, message) => Object.assign(Error(message), { status });
@@ -35,10 +37,13 @@ export function localChatPath(source, cwd) {
   return posix.resolve(cwd || '/', path);
 }
 
-export async function chatFile(context, input) {
-  if (!input || typeof input !== 'object' || Object.keys(input).some(key => !['threadId', 'itemId', 'turnId', 'source'].includes(key)) ||
-      !['threadId', 'itemId', 'turnId', 'source'].every(key => typeof input[key] === 'string' && input[key].length <= (key === 'source' ? 4096 : 256)) ||
-      !input.threadId || !input.itemId || typeof context.call !== 'function') throw failure(400, 'Invalid chat file request.');
+export async function chatFile(context, input, byHash = false) {
+  const sourceField = byHash ? 'file' : 'source';
+  const keys = ['threadId', 'itemId', 'turnId', sourceField];
+  if (!input || typeof input !== 'object' || Object.keys(input).some(key => !keys.includes(key)) ||
+      !keys.every(key => typeof input[key] === 'string' && input[key].length <= (key === 'source' ? 4096 : 256)) ||
+      (byHash && !/^[a-f0-9]{64}$/.test(input.file)) || !input.threadId || !input.itemId || typeof context.call !== 'function')
+    throw failure(400, 'Invalid chat file request.');
   let metadata;
   try { metadata = (await context.call('thread/read', { threadId: input.threadId, includeTurns: false })).thread; }
   catch { throw failure(404, 'This chat file is unavailable.'); }
@@ -57,8 +62,15 @@ export async function chatFile(context, input) {
     catch { throw failure(404, 'This chat file is unavailable.'); }
   }
   const sources = item?.type === 'agentMessage' ? chatFileReferences(item.text ?? '') : item?.type === 'imageGeneration' ? [item.savedPath] : [];
-  if (!sources.includes(input.source)) throw failure(403, 'This file is not attached to this Codex reply.');
-  const path = localChatPath(input.source, metadata.cwd);
+  const citations = item?.type === 'agentMessage' ? outputCitations(item.text ?? '').map(c => c.path) : [];
+  const references = [...citations, ...sources].filter(source => typeof source === 'string');
+  const source = byHash ? references.find(ref => createHash('sha256').update(ref).digest('hex') === input.file) : input.source;
+  if (!source || !references.includes(source)) throw failure(403, 'This file is not attached to this Codex reply.');
+  const cited = citations.includes(source);
+  if (cited && !posix.isAbsolute(source) && !posix.isAbsolute(metadata.cwd ?? ''))
+    throw failure(404, 'The chat has no folder for this file.');
+  // Citation paths are literal filesystem names. Markdown destinations are URLs.
+  const path = cited ? posix.resolve(metadata.cwd || '/', source) : localChatPath(source, metadata.cwd);
   let root = '/';
   if (context.workspaceRoot) {
     root = [context.workspaceRoot, '/tmp', context.codexHome + '/artifacts'].find(root => path.startsWith(root + '/'));

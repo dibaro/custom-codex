@@ -1,0 +1,615 @@
+package dev.nulltogeek.codexremote.web
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Color
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import androidx.core.content.FileProvider
+import java.io.File
+import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.*
+import androidx.test.core.app.ActivityScenario
+import android.view.View
+import android.view.ViewGroup
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class ChatRenderingTest {
+    private fun collectText(view: View, result: MutableList<CharSequence>) {
+        if (view is TextView) result.add(view.text)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) collectText(view.getChildAt(i), result)
+        }
+    }
+
+    @Test fun savesCitedPdfAndBinaryFromAssistantReply() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ctx = instrumentation.targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            val deadline = SystemClock.elapsedRealtime() + 20000
+            fun evaluate(js: String): String {
+                val latch = CountDownLatch(1)
+                var result = ""
+                scenario.onActivity { it.web.evaluateJavascript(js) { value -> result = value; latch.countDown() } }
+                assertTrue(latch.await(3, TimeUnit.SECONDS))
+                return result
+            }
+            val fixture = """(() => {
+                if (typeof workspaceSnapshot === "undefined" || !workspaceSnapshot || workspaceSnapshot.starting || !nativePort) return false;
+                const original = window.codexDispatch;
+                window.codexDispatch = async (op, args) => {
+                    if (op !== "download") return original(op, args);
+                    if (args.item !== "reply" || args._thread !== "fixture") throw Error("Wrong chat file");
+                    const pdf = args.outputPath === "/tmp/report.pdf";
+                    if (!pdf && args.outputPath !== "/tmp/backup.custom") throw Error("Wrong output path");
+                    return window.customCodexFile(pdf ? "report.pdf" : "backup.custom",
+                        pdf ? "application/pdf" : "application/octet-stream",
+                        Uint8Array.from(pdf ? [37,80,68,70,45] : [0,255,17]), false);
+                };
+                receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,signedIn:true,accountId:"test",username:"Test",
+                    selected:{id:"fixture",title:"Download fixture"},entries:[{id:"reply",type:"agentMessage",
+                    text:':codex-file-citation{path="/tmp/report.pdf" purpose="output"}\n\n:codex-file-citation{path="/tmp/backup.custom" purpose="output"}'}]}));
+                return true;
+            })()"""
+            while (evaluate(fixture) != "true") {
+                assertTrue("Session should initialize", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(80)
+            }
+            val dir = File(ctx.cacheDir, "captured-photos").apply { mkdirs() }
+            for ((name, bytes) in listOf("report.pdf" to "%PDF-".toByteArray(), "backup.custom" to byteArrayOf(0,-1,17))) {
+                val destination = File.createTempFile("output-", ".test", dir)
+                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".apkprovider", destination)
+                val filter = android.content.IntentFilter(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    addDataType("*/*")
+                }
+                val monitor = instrumentation.addMonitor(filter, android.app.Instrumentation.ActivityResult(
+                    android.app.Activity.RESULT_OK, android.content.Intent().setData(uri)), true)
+                try {
+                    val label = "Download " + name
+                    val until = SystemClock.elapsedRealtime() + 5000
+                    while (true) {
+                        try { onView(withContentDescription(label)).perform(click()); break }
+                        catch (e: androidx.test.espresso.NoMatchingViewException) {
+                            if (SystemClock.elapsedRealtime() >= until) throw e
+                            SystemClock.sleep(60)
+                        }
+                    }
+                    while (!destination.readBytes().contentEquals(bytes)) {
+                        assertTrue("Document picker should save " + name, SystemClock.elapsedRealtime() < until)
+                        SystemClock.sleep(50)
+                    }
+                } finally {
+                    instrumentation.removeMonitor(monitor)
+                    destination.delete()
+                }
+            }
+        }
+    }
+
+    @Test fun sidebarOpensAndReordersProjectsAndChats() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ctx = instrumentation.targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            fun evaluate(js: String): String {
+                val latch = CountDownLatch(1)
+                var value = ""
+                scenario.onActivity { it.web.evaluateJavascript(js) { result -> value = result; latch.countDown() } }
+                assertTrue(latch.await(3, TimeUnit.SECONDS))
+                return value
+            }
+            val fixture = """(() => {
+                if (typeof workspaceSnapshot === "undefined" || !workspaceSnapshot || workspaceSnapshot.starting || !nativePort) return false;
+                const original = window.codexDispatch;
+                window.codexDispatch = async (op, params) => {
+                    if (op === "project" || op === "open") {
+                        window.lastSidebarAction = op + "/" + params.id;
+                        return;
+                    }
+                    if (op !== "sidebarLayout") return original(op, params);
+                    receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,sidebarLayout:{
+                        ...workspaceSnapshot.sidebarLayout,[params.key]:params.value}}));
+                };
+                receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,signedIn:true,accountId:"fixture",
+                    username:"Fixture",selected:null,recent:[{id:"a",title:"First chat"},{id:"b",title:"Second chat"}],
+                    projects:[{id:"first",name:"First project"},{id:"second",name:"Second project"}]}));
+                return true;
+            })()"""
+            val deadline = SystemClock.elapsedRealtime() + 20000
+            while (evaluate(fixture) != "true") {
+                assertTrue("The fixture should load", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(80)
+            }
+            fun awaitDescription(label: String) {
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                while (true) {
+                    try { onView(withContentDescription(label)).check(matches(isDisplayed())); return }
+                    catch (e: androidx.test.espresso.NoMatchingViewException) {
+                        if (SystemClock.elapsedRealtime() >= deadline) throw e
+                        SystemClock.sleep(60)
+                    }
+                }
+            }
+            awaitDescription("Open navigation")
+            onView(withContentDescription("Open navigation")).perform(click())
+            awaitDescription("Second project")
+            SystemClock.sleep(300)  // Allow the drawer entrance to finish before sampling the handle.
+            fun center(label: String): IntArray {
+                val point = IntArray(2)
+                onView(withContentDescription(label)).check { view, _ ->
+                    view.getLocationOnScreen(point)
+                    point[0] += view.width / 2
+                    point[1] += view.height / 2
+                }
+                return point
+            }
+            fun drag(start: IntArray, dx: Int, dy: Int, hold: Long) {
+                val down = SystemClock.uptimeMillis()
+                fun touch(action: Int, fraction: Float) {
+                    val motion = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        start[0] + dx*fraction, start[1] + dy*fraction, 0)
+                    motion.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    try { instrumentation.sendPointerSync(motion) } finally { motion.recycle() }
+                }
+                touch(android.view.MotionEvent.ACTION_DOWN, 0f)
+                SystemClock.sleep(hold)
+                for (i in 1..6) { touch(android.view.MotionEvent.ACTION_MOVE, i/6f); SystemClock.sleep(24) }
+                touch(android.view.MotionEvent.ACTION_UP, 1f)
+                instrumentation.waitForIdleSync()
+            }
+            fun awaitValue(expression: String, expected: String) {
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                while (evaluate(expression) != "\"$expected\"") {
+                    assertTrue("Expected $expression to become $expected", SystemClock.elapsedRealtime() < deadline)
+                    SystemClock.sleep(50)
+                }
+            }
+            val edge = center("Resize sidebar")
+            drag(edge, -55, 0, 80)
+            assertTrue("Dragging left should narrow the drawer", center("Resize sidebar")[0] < edge[0]-35)
+            val first = center("First project")
+            val second = center("Second project")
+            drag(first, 0, second[1]-first[1], 600)
+            val until = SystemClock.elapsedRealtime() + 3000
+            while (evaluate("workspaceSnapshot.sidebarLayout?.projects?.[0]") != "\"second\"") {
+                assertTrue("Dropping should save the project order", SystemClock.elapsedRealtime() < until)
+                SystemClock.sleep(50)
+            }
+            while (center("First project")[1] <= center("Second project")[1]) {
+                assertTrue("The saved project order should be rendered", SystemClock.elapsedRealtime() < until)
+                SystemClock.sleep(40)
+            }
+            val chatGrip = center("Reorder First chat")
+            drag(chatGrip, 0, center("Reorder Second chat")[1] - chatGrip[1], 20)
+            awaitValue("workspaceSnapshot.sidebarLayout?.recent?.[0]", "b")
+            onView(withContentDescription("Reorder First chat")).perform(click())
+            onView(withText("Move up")).perform(click())
+            awaitValue("workspaceSnapshot.sidebarLayout?.recent?.[0]", "a")
+            onView(withContentDescription("Second project")).perform(click())
+            awaitValue("window.lastSidebarAction", "project/second")
+            onView(withContentDescription("Open navigation")).perform(click())
+            awaitDescription("First chat")
+            onView(withContentDescription("First chat")).perform(click())
+            awaitValue("window.lastSidebarAction", "open/a")
+        }
+    }
+
+    @Test fun hermesRendersHighlightedStreamingCode() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            // Use the packaged session document's snapshot shape and its usual port to RN.
+            val fixture = """
+                (function() {
+                  if (typeof workspaceSnapshot === "undefined" || !workspaceSnapshot || workspaceSnapshot.starting || !nativePort) return false;
+                  const reply = {id:"test-reply", type:"agentMessage", streaming:true,
+                    text:["\u0060\u0060\u0060js","const greeting = 'hello';","\u0060\u0060\u0060"].join("\n")};
+                  receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                    signedIn:true, accountId:"test", username:"Test", theme:"binance",
+                    selected:{id:"test-chat",title:"Test chat"},entries:[reply],active:true}));
+                  return true;
+                })()
+            """.trimIndent()
+            val until = SystemClock.elapsedRealtime() + 20000
+            var ready = false
+            while (!ready && SystemClock.elapsedRealtime() < until) {
+                val result = CountDownLatch(1)
+                scenario.onActivity { activity ->
+                    activity.web.evaluateJavascript(fixture) { ready = it == "true"; result.countDown() }
+                }
+                result.await(1, TimeUnit.SECONDS)
+                if (!ready) SystemClock.sleep(100)
+            }
+            assertTrue("The local session document should be ready", ready)
+            var verified = false
+            var visible = ""
+            while (!verified && SystemClock.elapsedRealtime() < until) {
+                scenario.onActivity { activity ->
+                    val texts = mutableListOf<CharSequence>()
+                    collectText(activity.window.decorView, texts)
+                    visible = texts.joinToString(" | ")
+                    val code = texts.firstOrNull { it.contains("const greeting") } as? Spanned ?: return@onActivity
+                    assertTrue("Live caret should follow the code", code.endsWith("▍"))
+                    val keyword = code.getSpans(0, 5, ForegroundColorSpan::class.java)
+                    assertTrue("Hermes must color the keyword", keyword.any { it.foregroundColor == Color.parseColor("#d9a9fc") })
+                    verified = true
+                }
+                if (!verified) SystemClock.sleep(80)
+            }
+            assertTrue("Expected a code block, found $visible", verified)
+            // Extend a visible reply through the real RN bridge and sample the native viewport.
+            lateinit var timeline: ScrollView
+            onView(withText(org.hamcrest.Matchers.containsString("const greeting"))).check { codeView, _ ->
+                timeline = generateSequence(codeView as View) { it.parent as? View }
+                    .filterIsInstance<ScrollView>().first()
+            }
+            onView(withContentDescription("Message Codex")).check { field, _ ->
+                val listLocation = IntArray(2)
+                val fieldLocation = IntArray(2)
+                timeline.getLocationOnScreen(listLocation)
+                field.getLocationOnScreen(fieldLocation)
+                assertTrue("Messages should extend behind the floating composer",
+                    listLocation[1] + timeline.height >= fieldLocation[1] + field.height)
+            }
+            val selectable = onView(withText(org.hamcrest.Matchers.containsString("const greeting")))
+            selectable.perform(androidx.test.espresso.action.ViewActions.longClick())
+            val selectionDeadline = SystemClock.elapsedRealtime() + 2000
+            var hasSelection = false
+            while (!hasSelection && SystemClock.elapsedRealtime() < selectionDeadline) {
+                selectable.check { view, _ ->
+                    val field = view as TextView
+                    hasSelection = field.selectionStart >= 0 && field.selectionEnd > field.selectionStart
+                }
+                if (!hasSelection) SystemClock.sleep(30)
+            }
+            onView(withText("Resume live answer")).check(matches(isDisplayed()))
+            assertTrue("Long press should select words in a live code block", hasSelection)
+            androidx.test.espresso.Espresso.pressBack()
+            onView(withText("Resume live answer")).perform(click())
+            onView(withContentDescription("Copy code")).perform(click())
+            scenario.onActivity { activity ->
+                val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip
+                assertEquals("const greeting = 'hello';", clip?.getItemAt(0)?.text?.toString())
+            }
+            var beforeGrowth = 0
+            scenario.onActivity { activity ->
+                beforeGrowth = timeline.scrollY
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                    motion:"slow", active:true, entries:[{...workspaceSnapshot.entries[0], streaming:true,
+                    text:"Streaming a long reply.\n\n".repeat(50)}]}))""", null)
+            }
+            val growthDeadline = SystemClock.elapsedRealtime() + 5000
+            var overflow = false
+            while (!overflow && SystemClock.elapsedRealtime() < growthDeadline) {
+                scenario.onActivity { activity ->
+                    val labels = mutableListOf<CharSequence>()
+                    collectText(activity.window.decorView, labels)
+                    overflow = timeline.getChildAt(0).height - timeline.height > 100 &&
+                        labels.any { it.toString() == "Latest message ↓" }
+                }
+                if (!overflow) SystemClock.sleep(40)
+            }
+            assertTrue("The reply must extend past the viewport", overflow)
+            onView(withText("Latest message ↓")).check(matches(isDisplayed()))
+            scenario.onActivity { assertEquals("Streaming moved the viewport", beforeGrowth, timeline.scrollY) }
+            onView(withText("Latest message ↓")).perform(click())
+            scenario.onActivity { assertTrue("Manual jump should reach the end",
+                timeline.getChildAt(0).height - timeline.height - timeline.scrollY <= 2) }
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, active:false,
+                    entries:[{id:"user",turn:"t",type:"userMessage",text:"Select a word here"},
+                    {id:"cmd",turn:"t",type:"commandExecution",command:"git status",text:"File listing"},
+                    {id:"answer",turn:"t",type:"agentMessage",text:"Here is **your answer**."}]}))""", null)
+            }
+            val actionsDeadline = SystemClock.elapsedRealtime() + 5000
+            var actionsReady = false
+            while (!actionsReady && SystemClock.elapsedRealtime() < actionsDeadline) {
+                scenario.onActivity { activity ->
+                    val texts = mutableListOf<CharSequence>()
+                    collectText(activity.window.decorView, texts)
+                    actionsReady = texts.any { it.toString() == "Select a word here" }
+                }
+                if (!actionsReady) SystemClock.sleep(50)
+            }
+            onView(withText("Select a word here")).perform(androidx.test.espresso.action.ViewActions.longClick())
+                .check { view, _ ->
+                    val field = view as TextView
+                    assertTrue("Long press should select user text", field.selectionEnd > field.selectionStart)
+                }
+            androidx.test.espresso.Espresso.pressBack()
+            onView(withContentDescription("Edit message")).perform(click())
+            onView(withContentDescription("Edited message")).check(matches(withText("Select a word here")))
+            onView(withText("Cancel")).perform(click())
+            for ((button, expected) in listOf("Copy command" to "git status", "Copy answer" to "Here is **your answer**.")) {
+                if (button == "Copy command") onView(withContentDescription("Command · git status")).perform(click())
+                onView(withContentDescription(button)).perform(click())
+                scenario.onActivity { activity ->
+                    val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip
+                    assertEquals(expected, clip?.getItemAt(0)?.text?.toString())
+                }
+                if (button == "Copy command") onView(withText("Close")).perform(click())
+            }
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, active:true,
+                    entries:[{id:"table",type:"agentMessage",streaming:true,
+                    text:"| Expression | Example |\n| --- | --- |\n| **self-reliance** | Cooking meals |"}]}))""", null)
+            }
+            val tableDeadline = SystemClock.elapsedRealtime() + 5000
+            var tableVisible = false
+            while (!tableVisible && SystemClock.elapsedRealtime() < tableDeadline) {
+                scenario.onActivity { activity ->
+                    val labels = mutableListOf<CharSequence>()
+                    collectText(activity.window.decorView, labels)
+                    tableVisible = labels.any { it.toString() == "Cooking meals▍" }
+                }
+                if (!tableVisible) SystemClock.sleep(40)
+            }
+            assertTrue("Live caret should be in the last table cell", tableVisible)
+            fun location(text: String): IntArray {
+                val point = IntArray(2)
+                onView(withText(text)).check { view, _ -> view.getLocationOnScreen(point) }
+                return point
+            }
+            val firstHeader = location("Expression")
+            val secondHeader = location("Example")
+            val term = location("self-reliance")
+            val example = location("Cooking meals▍")
+            assertEquals(firstHeader[0], term[0])
+            assertEquals(secondHeader[0], example[0])
+            assertTrue(example[0] > term[0] && term[1] > firstHeader[1])
+            // Keep an actual older row at the same screen coordinate while the native list grows.
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, active:false,
+                    entries:Array.from({length:80}, (_, n) => ({
+                      id:"old-"+n, type:"agentMessage", text:"Older reply "+n
+                    }))}))""", null)
+            }
+            fun waitForLabel(value: String) {
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    var found = false
+                    scenario.onActivity { activity ->
+                        val labels = mutableListOf<CharSequence>()
+                        collectText(activity.window.decorView, labels)
+                        found = labels.any { it.toString() == value }
+                    }
+                    if (found) return
+                    SystemClock.sleep(40)
+                }
+                fail("Missing label: "+value)
+            }
+            waitForLabel("Older reply 4")
+            val y = location("Older reply 4")[1]
+            scenario.onActivity {
+                val origin = IntArray(2)
+                timeline.getLocationOnScreen(origin)
+                timeline.scrollBy(0, y - origin[1] - timeline.height / 3)
+            }
+            onView(withText("Older reply 4")).check(matches(isDisplayed()))
+            val readingAt = location("Older reply 4")[1]
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                    selected:{...workspaceSnapshot.selected,title:"Additional messages received"},
+                    entries:[...workspaceSnapshot.entries,...Array.from({length:16}, (_, n) => ({
+                      id:"more-"+n, type:"agentMessage", text:"Additional reply "+n
+                    }))]}))""", null)
+            }
+            waitForLabel("Additional messages received")
+            onView(withText("Older reply 4")).check(matches(isDisplayed()))
+            assertEquals("Appending replies moved an older message", readingAt, location("Older reply 4")[1])
+            // A touch-focus reveal from offscreen selectable text must not drag its parent.
+            val oldOffset = timeline.scrollY
+            assertTrue(oldOffset > 0)
+            onView(withText("Older reply 0")).check { view, _ ->
+                view.requestRectangleOnScreen(android.graphics.Rect(0, 0, view.width, view.height), true)
+                assertEquals("A touch focus reveal scrolled the conversation", oldOffset, timeline.scrollY)
+            }
+            // Jump across tall replies interleaved with single-line commands in one tap.
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                    selected:{id:"mixed",title:"Long active conversation"}, active:true,
+                    entries:Array.from({length:64}, (_, n) => n === 63
+                      ? {id:"tail",type:"agentMessage",text:"Last reply before the next command"}
+                      : n % 8 === 0 ? {id:"answer-"+n,type:"agentMessage",text:("Long paragraph. ".repeat(24)+"\n\n").repeat(12)}
+                      : {id:"cmd-"+n,type:"commandExecution",command:"Inspect file "+n,status:"completed",text:"output"})}))""", null)
+            }
+            waitForLabel("Long active conversation")
+            waitForLabel("Last reply before the next command")
+            waitForLabel("Latest message ↓")
+            val jumpTop = location("Latest message ↓")[1]
+            val composerTop = IntArray(2)
+            onView(withContentDescription("Message Codex")).check { view, _ -> view.getLocationOnScreen(composerTop) }
+            assertTrue("The jump control must be above the composer: button="+jumpTop+" composer="+composerTop[1],
+                jumpTop < composerTop[1])
+            onView(withText("Latest message ↓")).perform(click())
+            val endDeadline = SystemClock.elapsedRealtime() + 4000
+            var endVisible = false
+            var endMetrics = ""
+            while (!endVisible && SystemClock.elapsedRealtime() < endDeadline) {
+                onView(withText("Last reply before the next command")).check { view, _ ->
+                    val scroll = generateSequence(view as View) { it.parent as? View }.filterIsInstance<ScrollView>().first()
+                    val at = IntArray(2)
+                    view.getLocationOnScreen(at)
+                    endVisible = view.getGlobalVisibleRect(android.graphics.Rect()) && at[1]+view.height <= composerTop[1]
+                    endMetrics = "offset="+scroll.scrollY+" viewport="+scroll.height+" content="+scroll.getChildAt(0).height+" rowY="+at[1]
+                }
+                if (!endVisible) SystemClock.sleep(40)
+            }
+            assertTrue("The final row should be visible after one manual jump: "+endMetrics, endVisible)
+            onView(withText("Last reply before the next command")).check { view, _ ->
+                val scroll = generateSequence(view as View) { it.parent as? View }.filterIsInstance<ScrollView>().first()
+                fun hasVisibleText(v: View): Boolean {
+                    if (v is TextView && v.text.isNotBlank()) {
+                        val rect = android.graphics.Rect()
+                        return v.getGlobalVisibleRect(rect) && rect.top < composerTop[1]
+                    }
+                    return v is ViewGroup && (0 until v.childCount).any { hasVisibleText(v.getChildAt(it)) }
+                }
+                for (fraction in listOf(0.2, 0.93, 0.47)) {
+                    scroll.scrollTo(0, ((scroll.getChildAt(0).height-scroll.height)*fraction).toInt())
+                    assertTrue("The transcript should contain visible text at "+fraction, hasVisibleText(scroll))
+                }
+            }
+            // Switch this synthetic conversation to an empty new-chat snapshot.
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                  selected:null,entries:[],active:false,sending:false,reading:false,older:false,
+                  connected:false,canSend:true,chatError:null,uncertain:false,mode:"codex",
+                  models:[{id:"sample",displayName:"Sample model"}],model:"sample",effort:"high"}))""", null)
+            }
+            val newChatDeadline = SystemClock.elapsedRealtime() + 10000
+            var newChatVisible = false
+            while (!newChatVisible && SystemClock.elapsedRealtime() < newChatDeadline) {
+                scenario.onActivity { activity ->
+                    val labels = mutableListOf<CharSequence>()
+                    collectText(activity.window.decorView, labels)
+                    visible = labels.joinToString(" | ")
+                    newChatVisible = labels.any { it.toString() == "What would you like to build?" }
+                }
+                if (!newChatVisible) SystemClock.sleep(80)
+            }
+            assertTrue("Expected new chat, found $visible", newChatVisible)
+            onView(withContentDescription("Attach a file")).check(matches(isEnabled()))
+            onView(withText("Sample model · High reasoning")).check(matches(isDisplayed()))
+            onView(withContentDescription("Attach a file")).perform(click())
+            onView(withContentDescription("Files")).check(matches(isDisplayed()))
+            onView(withContentDescription("Paste image")).check(matches(isDisplayed()))
+            onView(withText("Close")).perform(click())
+            onView(withContentDescription("Options")).perform(click())
+            onView(withContentDescription("Model, Sample model")).check(matches(isDisplayed()))
+            onView(withContentDescription("Reasoning effort, high")).check(matches(isDisplayed()))
+            onView(withText("Close")).perform(click())
+            onView(withContentDescription("Fix a problem")).perform(click())
+            onView(withText("Help me investigate and fix ")).check(matches(isDisplayed()))
+            val dir = File(ctx.cacheDir, "captured-photos").apply { mkdirs() }
+            val image = File.createTempFile("clipboard-test-", ".png", dir)
+            val png = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR4nGPUCO1hYGBgYGBgYoABABJ6AQ2KRyevAAAAAElFTkSuQmCC", 0)
+            image.writeBytes(png)
+            try {
+                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".apkprovider", image)
+                val installed = CountDownLatch(1)
+                scenario.onActivity { activity ->
+                    activity.web.evaluateJavascript("""window.uploadWorkspaceFile = async (name, mime, bytes) => {
+                      window.pastedImageOk = mime === "image/png" && bytes.length === ${png.size} && bytes[0] === 137;
+                    }""") { installed.countDown() }
+                }
+                assertTrue(installed.await(5, TimeUnit.SECONDS))
+                scenario.onActivity { activity ->
+                    activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(
+                        ClipData.newUri(activity.contentResolver, "Screenshot", uri))
+                    val input = activity.currentFocus as EditText
+                    assertTrue(input.onTextContextMenuItem(android.R.id.paste))
+                }
+                val deadline = SystemClock.elapsedRealtime() + 8000
+                var uploaded = false
+                while (!uploaded && SystemClock.elapsedRealtime() < deadline) {
+                    val read = CountDownLatch(1)
+                    scenario.onActivity { it.web.evaluateJavascript("window.pastedImageOk === true") { v ->
+                        uploaded = v == "true"; read.countDown()
+                    } }
+                    read.await(1, TimeUnit.SECONDS)
+                    if (!uploaded) SystemClock.sleep(50)
+                }
+                assertTrue("System Paste should deliver the image to the upload handler", uploaded)
+                onView(withText("Help me investigate and fix ")).check(matches(isDisplayed()))
+            } finally {
+                scenario.onActivity { it.getSystemService(ClipboardManager::class.java).clearPrimaryClip() }
+                image.delete()
+            }
+            val captured = CountDownLatch(1)
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""(() => {
+                  const previous = window.codexDispatch;
+                  window.testSubmits = [];
+                  window.codexDispatch = (op, params) => op === "send"
+                    ? window.testSubmits.push(params.text) : previous(op, params);
+                })()""") { captured.countDown() }
+            }
+            assertTrue(captured.await(5, TimeUnit.SECONDS))
+            fun waitForSends(count: Int) {
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val checked = CountDownLatch(1)
+                    var matches = false
+                    scenario.onActivity { it.web.evaluateJavascript(
+                        """testSubmits.length === $count && testSubmits.every(v => v === "Help\nme investigate and fix ")"""
+                    ) { value -> matches = value == "true"; checked.countDown() } }
+                    checked.await(1, TimeUnit.SECONDS)
+                    if (matches) return
+                    SystemClock.sleep(50)
+                }
+                fail("Expected $count submissions with the edited multiline text")
+            }
+            scenario.onActivity { activity ->
+                val field = activity.currentFocus as EditText
+                field.setSelection(4, 5)
+                fun enter(modifiers: Int) {
+                    val now = SystemClock.uptimeMillis()
+                    for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                        field.dispatchKeyEvent(KeyEvent(now, now, action, KeyEvent.KEYCODE_ENTER, 0, modifiers))
+                    }
+                }
+                enter(KeyEvent.META_CTRL_ON)
+                assertEquals("Help\nme investigate and fix ", field.text.toString())
+                assertEquals(5, field.selectionStart)
+                enter(0)
+            }
+            waitForSends(1)
+            scenario.onActivity { (it.currentFocus as EditText).onEditorAction(EditorInfo.IME_ACTION_SEND) }
+            waitForSends(2)
+            // Keep the synthetic account while passing the real section preference through Dart.
+            val sidebarReady = CountDownLatch(1)
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""(() => {
+                  const fixture = {...workspaceSnapshot,
+                    projects:[{id:"p",name:"Drawer project"}], recent:[{id:"r",title:"Drawer chat"}]};
+                  const publish = window.receiveWorkspaceState;
+                  window.receiveWorkspaceState = raw => publish(JSON.stringify({
+                    ...fixture, sidebarExpanded: JSON.parse(raw).sidebarExpanded,
+                  }));
+                  const dispatch = window.codexDispatch;
+                  window.codexDispatch = (op, params) => op === "toggleSidebarSection"
+                    ? dispatch(op, {section: params.section}) : dispatch(op, params);
+                  publish(JSON.stringify(fixture));
+                })()""") { sidebarReady.countDown() }
+            }
+            assertTrue(sidebarReady.await(5, TimeUnit.SECONDS))
+            androidx.test.espresso.Espresso.closeSoftKeyboard()
+            onView(withContentDescription("Open navigation")).perform(click())
+            val settings = onView(withContentDescription("Settings"))
+            val drawerDeadline = SystemClock.elapsedRealtime() + 3000
+            var drawerOpen = false
+            while (!drawerOpen && SystemClock.elapsedRealtime() < drawerDeadline) {
+                settings.check { view, _ -> drawerOpen = view != null && isCompletelyDisplayed().matches(view) }
+                if (!drawerOpen) SystemClock.sleep(16)
+            }
+            val project = onView(withContentDescription("Drawer project"))
+            val recentChat = onView(withContentDescription("Drawer chat"))
+            onView(withContentDescription("Projects")).perform(click())
+            project.check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
+            recentChat.check(matches(isDisplayed()))
+            onView(withContentDescription("Recent chats")).perform(click())
+            recentChat.check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
+            onView(withContentDescription("Projects")).perform(click())
+            project.check(matches(isDisplayed()))
+            onView(withContentDescription("Recent chats")).perform(click())
+            recentChat.check(matches(isDisplayed()))
+            settings.check(matches(isCompletelyDisplayed())).perform(click())
+            onView(withText("Appearance")).check(matches(isDisplayed()))
+        }
+    }
+}

@@ -1,0 +1,1 @@
+Command cards have clearer outlines, and an accent line marks each Codex reply. Stronger dividers separate the sidebar, chat header, and message box in every theme.

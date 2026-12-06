@@ -4,6 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 android {
+    sourceSets["main"].java.srcDir(rootProject.file("shared/apk-updates/src/main/kotlin"))
     namespace = "dev.nulltogeek.codexremote"
     compileSdk = 35
     defaultConfig {

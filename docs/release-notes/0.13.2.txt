@@ -1,0 +1,1 @@
+New chats open with a centered composer and task suggestions. Tap a suggestion to edit it before sending.

@@ -1,0 +1,1 @@
+Live replies scroll smoothly as new lines appear. Scroll up to pause following, and tap Latest message to resume. Scrolling respects your animation speed and reduced-motion settings.

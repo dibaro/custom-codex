@@ -1,0 +1,1 @@
+The gold code mark now appears on the Android launcher, browser tab, sign-in screen, new chat, and sidebar. Android themed icons are supported on compatible launchers.

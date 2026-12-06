@@ -1,3 +1,4 @@
+import { configuredBrowserOrigin, sessionToken } from './browser-session.mjs';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -22,7 +23,8 @@ async function passwordAccount(username, password) {
 /** Password accounts are private host data. The legacy owner hash remains in account.json. */
 export function createUserAuthentication({ accountFile, initialLoginFile, username, usersFile,
   now = Date.now, sessionLifetimeMs = 30 * 86400000, failureWindowMs = 600000, maxFailures = 10,
-  maxSessions = 32, maxUsers = 100, onUserDisabled = () => {}, onUserDeleted = async () => {} }) {
+  maxSessions = 32, browserOrigin, maxUsers = 100, onUserDisabled = () => {}, onUserDeleted = async () => {} }) {
+  browserOrigin = configuredBrowserOrigin(browserOrigin);
   const ownerAccount = loginAccount(accountFile, initialLoginFile, username);
   let registry;
   if (existsSync(usersFile)) registry = privateJson(usersFile);
@@ -73,10 +75,9 @@ export function createUserAuthentication({ accountFile, initialLoginFile, userna
     for (const map of [failures, sourceFailures, signupAttempts]) for (const [key, attempt] of map) if (attempt.until <= now()) map.delete(key);
   }
   function authenticate(req) {
-    if (req.headers.origin) return null;
-    const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '');
-    if (!match) return null;
-    const key = digest(match[1]), session = sessions.get(key), user = users.get(session?.userId);
+    const token = sessionToken(req, browserOrigin);
+    if (!token) return null;
+    const key = digest(token), session = sessions.get(key), user = users.get(session?.userId);
     if (!session || !user || user.disabled || session.expiresAt <= now()) { if (session) revoke(key); return null; }
     return { key, ...session, username: user.username, user: publicUser(user) };
   }
@@ -144,7 +145,7 @@ export function createUserAuthentication({ accountFile, initialLoginFile, userna
     } finally { creating--; }
   }
   return {
-    authenticate, expire, canChangePassword: true, get signupEnabled() { return registry.signupEnabled; },
+    authenticate, expire, browserOrigin, canChangePassword: true, get signupEnabled() { return registry.signupEnabled; },
     user: id => users.has(id) ? publicUser(users.get(id)) : null,
     login: async (body, source, clientIdentity) => {
       const user = await verify(body?.username, body?.password, source);

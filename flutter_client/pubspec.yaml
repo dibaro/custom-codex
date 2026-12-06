@@ -1,0 +1,34 @@
+name: codexremote_flutter
+description: Custom Codex for Android and web.
+publish_to: none
+version: 0.11.0+41
+environment:
+  sdk: '>=3.9.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.0.3
+  file_picker: ^10.3.8
+  uuid: ^4.6.0
+  mime: ^2.0.0
+  flutter_markdown_plus: ^1.0.5
+  markdown: ^7.3.1
+  re_highlight: ^0.0.3
+  http: ^1.5.0
+  web_socket_channel: ^3.0.3
+  web: ^1.1.1
+  crypto: ^3.0.6
+  url_launcher: ^6.3.2
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/fonts/ROBOTO-OFL.txt
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto.woff2
+        - asset: assets/fonts/Roboto-Italic.woff2
+          style: italic

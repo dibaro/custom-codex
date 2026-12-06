@@ -1,0 +1,1 @@
+Save files from Codex replies with the Android file picker. Tap an attachment before sending to preview images and text or open other files with a compatible app.

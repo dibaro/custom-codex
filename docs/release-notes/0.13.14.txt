@@ -1,0 +1,1 @@
+Markdown tables in chat now show aligned headers and cells, formatted text, and wrapping examples. Swipe across wider tables on phones.

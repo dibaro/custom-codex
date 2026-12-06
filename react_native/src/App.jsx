@@ -1,0 +1,927 @@
+import BrandMark, { LoadingMark } from "./BrandMark";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  BackHandler,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StatusBar,
+  View,
+  useColorScheme,
+  useWindowDimensions,
+} from "react-native";
+import { dispatch, subscribe } from "./connection";
+import {
+  Button,
+  Card,
+  Colors,
+  Field,
+  Form,
+  Label,
+  Row,
+  Sheet,
+  palette,
+  themes,
+  useColors,
+} from "./ui";
+import { Entrance, Motion, speeds, useReducedMotion } from "./motion";
+import BrowserUpdate from "./BrowserUpdate";
+import Sidebar from "./Sidebar";
+import { SidebarSizer } from "./SidebarGestures";
+import Chat from "./Chat";
+import Files from "./Files";
+import ApkDownload from "./ApkDownload";
+
+function Login({ s, act }) {
+  const c = useColors(),
+    [name, N] = useState(""),
+    [password, P] = useState(""),
+    [signup, S] = useState(false),
+    [shown, H] = useState(false);
+  const submit = () => {
+    if (name.trim() && password && !s.signingIn)
+      act("login", { name, password, signup });
+  };
+  return (
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{
+        flexGrow: 1,
+        justifyContent: "center",
+        alignItems: "center",
+        padding: 22,
+      }}
+    >
+      <Card style={{ width: "100%", maxWidth: 420, padding: 26, gap: 16 }}>
+        {s.signingIn
+          ? <LoadingMark size={48} label="Connecting" style={{ alignSelf: "flex-start" }} />
+          : <BrandMark size={48} />}
+        <Label variant="title">Custom Codex</Label>
+        <Label variant="heading">
+          {signup ? "Create an account" : "Sign in"}
+        </Label>
+        <Field
+          label="Username"
+          autoComplete="username"
+          value={name}
+          onChangeText={N}
+        />
+        <Field
+          label="Password"
+          autoComplete={signup ? "new-password" : "current-password"}
+          secureTextEntry={!shown}
+          value={password}
+          onChangeText={P}
+          onSubmitEditing={submit}
+        />
+        <Row>
+          <Button quiet onPress={() => H(!shown)}>
+            {shown ? "Hide password" : "Show password"}
+          </Button>
+        </Row>
+        {!!s.error && <Label variant="error">{s.error}</Label>}
+        <Button
+          primary
+          disabled={!name.trim() || !password || s.signingIn}
+          onPress={submit}
+        >
+          {s.signingIn ? "Connecting…" : signup ? "Create account" : "Sign in"}
+        </Button>
+        <Button quiet onPress={() => S(!signup)}>
+          {signup ? "Back to sign in" : "Create an account"}
+        </Button>
+      </Card>
+    </ScrollView>
+  );
+}
+
+function Workspace({ s, request, act, report }) {
+  const c = useColors(),
+    { width: windowWidth } = useWindowDimensions(),
+    wide = windowWidth >= 850;
+  const widthKey = wide ? "desktopWidth" : "drawerWidth";
+  const maxWidth = Math.max(100, Math.min(wide ? 560 : 520, windowWidth - (wide ? 400 : 32)));
+  const minWidth = Math.min(180, maxWidth);
+  const [resizing, setResizing] = useState(null);
+  const preferred = resizing?.key === widthKey ? resizing.width : s.sidebarLayout?.[widthKey];
+  const sidebarWidth = Math.round(Math.min(maxWidth, Math.max(minWidth,
+    preferred ?? (wide ? 224 : Math.min(windowWidth * 0.86, 340)))));
+  const [page, G] = useState(s.selected ? "Conversation" : "Chats"),
+    [menu, M] = useState(null),
+    [drawer, D] = useState(false);
+  const [projectQuery, searchProjects] = useState("");
+  const [sidebar, side] = useState(true),
+    [query, Q] = useState(""),
+    [scope, filter] = useState("All"),
+    [fileProject, fp] = useState(null);
+  const timer = useRef(null),
+    filesBack = useRef(null),
+    restore = useRef(!s.selected),
+    stamp = useRef(0);
+  const project = s.projects.find(
+    (p) => p.id === (s.selected?.projectId || s.projectId),
+  );
+  useEffect(() => {
+    if (restore.current && s.selected) {
+      restore.current = false;
+      G("Conversation");
+    }
+  }, [s.selected?.id]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function cancelSearch() {
+    clearTimeout(timer.current);
+  }
+  function nav(to, id = null) {
+    if (page === "Files" && filesBack.current) {
+      filesBack.current();
+      return;
+    }
+    cancelSearch();
+    restore.current = false;
+    stamp.current++;
+    M(null);
+    D(false);
+    Q("");
+    searchProjects("");
+    filter("All");
+    if (to === "New chat") {
+      act("new");
+      G("Conversation");
+      return;
+    }
+    if (to === "Chats" || to === "Search" || to === "Archived") {
+      act("project", { id });
+      if (to === "Archived") act("filter", { archived: true });
+    }
+    G(to);
+  }
+  function open(chat) {
+    restore.current = false;
+    cancelSearch();
+    stamp.current++;
+    D(false);
+    M(null);
+    G("Conversation");
+    act("open", { id: chat.id });
+  }
+  function back() {
+    if (menu) {
+      M(null);
+      return true;
+    }
+    if (drawer) {
+      D(false);
+      return true;
+    }
+    if (page === "Files" && filesBack.current) return filesBack.current();
+    if (page !== "Chats") {
+      nav("Chats", s.projectId);
+      return true;
+    }
+    return false;
+  }
+  const backRef = useRef(back);
+  backRef.current = back;
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      const pop = () => {
+        if (backRef.current())
+          window.history.pushState({ workspace: true }, "", "");
+      };
+      if (!window.history.state?.workspace)
+        window.history.pushState({ workspace: true }, "", "");
+      window.addEventListener("popstate", pop);
+      return () => window.removeEventListener("popstate", pop);
+    }
+    const sub = BackHandler.addEventListener("hardwareBackPress", () =>
+      backRef.current(),
+    );
+    return () => sub.remove();
+  }, []);
+  const close = () => M(null);
+  async function editor(p = null) {
+    try {
+      const key = await request("projectKey");
+      M({ type: "project", project: p, key });
+    } catch (e) {
+      report(e.message);
+    }
+  }
+  async function preview(name, params) {
+    const n = ++stamp.current,
+      context = { ...params, _thread: s.selected?.id || "" };
+    M({ type: "preview", name, params: context, loading: true });
+    try {
+      const value = await request("preview", context);
+      if (n === stamp.current)
+        M((m) =>
+          m?.type === "preview" ? { ...m, ...value, loading: false } : m,
+        );
+    } catch (e) {
+      if (n === stamp.current) {
+        close();
+        report(e.message);
+      }
+    }
+  }
+  function changeFilter(text = query, kind = scope) {
+    Q(text);
+    filter(kind);
+    cancelSearch();
+    timer.current = setTimeout(
+      () =>
+        act("filter", {
+          query: text,
+          archived: page === "Archived",
+          pinned: kind === "Pinned",
+          agents: kind === "Agents",
+        }),
+      190,
+    );
+  }
+  function fileScreen(p) {
+    fp(p);
+    G("Files");
+    M(null);
+    D(false);
+  }
+  async function update() {
+    D(false);
+    if (Platform.OS === "android" || s.apkVersion) {
+      act("checkUpdate");
+      return;
+    }
+    M({ type: "download" });
+    try {
+      const m = await request("updateInfo");
+      if (
+        !/^[a-f0-9]{64}$/.test(m.sha256) ||
+        m.applicationId !== "dev.nulltogeek.codexremote.web" ||
+        !Number.isSafeInteger(m.size) ||
+        m.size <= 0 ||
+        m.size > 128 * 1024 * 1024
+      )
+        throw Error("Invalid APK information.");
+      M((current) =>
+        current?.type === "download" ? { ...current, manifest: m } : current,
+      );
+    } catch (e) {
+      M((current) =>
+        current?.type === "download"
+          ? { ...current, error: e.message }
+          : current,
+      );
+    }
+  }
+  const navContent = (
+    <>
+    <Sidebar
+      s={s}
+      page={page}
+      nav={nav}
+      open={open}
+      update={update}
+      saveOrder={(key, value) => act("sidebarLayout", {key, value})}
+      toggleSection={(section) => act("toggleSidebarSection", { section })}
+      search={() => nav("Search")}
+      close={() => (wide ? side(false) : D(false))}
+    />
+    <SidebarSizer width={sidebarWidth} min={minWidth} max={maxWidth}
+      preview={width => setResizing(width == null ? null : {key:widthKey,width})}
+      save={async width => {
+        setResizing({key:widthKey,width});
+        await act("sidebarLayout", {key:widthKey,value:width});
+        setResizing(current => current?.key === widthKey && current.width === width ? null : current);
+      }} />
+    </>
+  );
+  const selectedProject = s.projects.find((p) => p.id === s.projectId);
+  const title =
+    page === "Conversation"
+      ? s.selected?.title || "New chat"
+      : page === "Chats"
+        ? selectedProject?.name || "Chats"
+        : page;
+  const a = menu?.chat,
+    p = menu?.project;
+  function chatForm(type) {
+    M({ type, chat: a });
+  }
+  const archiveBlocked =
+    a &&
+    (a.running ||
+      a.pending ||
+      s.sending ||
+      (s.reading && s.selected?.id === a.id));
+  const matches = s.projects.filter((p) =>
+    [p.name, ...(p.rootPaths || [])].some((value) =>
+      String(value).toLowerCase().includes(projectQuery.toLowerCase().trim()),
+    ),
+  );
+  const content =
+    page === "Conversation" ? (
+      <Chat
+        key={s.selected?.id || "new:" + s.projectId}
+        s={s}
+        act={act}
+        request={request}
+        report={report}
+        showPreview={preview}
+      />
+    ) : page === "Files" && fileProject ? (
+      <Files
+        project={fileProject}
+        request={request}
+        setBack={filesBack}
+        close={() => G(s.selected ? "Conversation" : "Projects")}
+      />
+    ) : (
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          page !== "Settings" ? (
+            <RefreshControl
+              refreshing={page === "Projects" ? s.loadingProjects : s.listing}
+              onRefresh={() => act("refresh")}
+            />
+          ) : undefined
+        }
+        contentContainerStyle={{ padding: 18, gap: 12 }}
+      >
+        {page === "Settings" ? (
+          <>
+            <Card>
+              <Label variant="heading">Account</Label>
+              <Label>{s.username}</Label>
+              <Row>
+                {s.capabilities.passwordChange && (
+                  <Button onPress={() => M({ type: "password" })}>
+                    Change password
+                  </Button>
+                )}
+                <Button onPress={() => M({ type: "logout" })}>Sign out</Button>
+              </Row>
+            </Card>
+            <Card>
+              <Label variant="heading">Appearance</Label>
+              <Row>
+                {themes.map((t) => (
+                  <Button
+                    key={t}
+                    selected={t === s.theme}
+                    onPress={() => act("theme", { value: t })}
+                  >
+                    {t[0].toUpperCase() + t.slice(1)}
+                  </Button>
+                ))}
+              </Row>
+              <Label variant="small">Animation speed</Label>
+              <Row>
+                {Object.keys(speeds).map((value) => (
+                  <Button
+                    key={value}
+                    selected={value === (s.motion || "fast")}
+                    onPress={() => act("motion", { value })}
+                  >
+                    {value[0].toUpperCase() + value.slice(1)}
+                  </Button>
+                ))}
+              </Row>
+            </Card>
+            <Card>
+              <Label variant="heading">Android app</Label>
+              {!!s.apkVersion && (
+                <Label>Installed version {s.apkVersion}</Label>
+              )}
+              <Button onPress={update}>
+                {s.apkVersion ? "Check for updates" : "Download APK"}
+              </Button>
+            </Card>
+          </>
+        ) : page === "Projects" ? (
+          <>
+            <Field
+              label="Search projects"
+              value={projectQuery}
+              onChangeText={searchProjects}
+            />
+            <Row>
+              <Button primary onPress={() => editor()} disabled={!s.connected}>
+                New project
+              </Button>
+              <Button onPress={() => act("refresh")}>Refresh</Button>
+            </Row>
+            {!!s.projectError && (
+              <Label variant="error">{s.projectError}</Label>
+            )}
+            {s.loadingProjects && <LoadingMark label="Loading projects" />}
+            {matches.map((p) => (
+              <Card key={p.id}>
+                <Label variant="heading">{p.name}</Label>
+                <Label variant="muted">{p.rootPaths?.join("\n")}</Label>
+                <Row>
+                  <Button onPress={() => nav("Chats", p.id)}>Chats</Button>
+                  <Button onPress={() => editor(p)}>Rename</Button>
+                  {!!s.capabilities.projectFiles && !!p.rootPaths?.length && (
+                    <Button onPress={() => fileScreen(p)}>Files</Button>
+                  )}
+                </Row>
+              </Card>
+            ))}
+            {!s.loadingProjects && !matches.length && (
+              <Label variant="muted">
+                {projectQuery ? "No matching projects" : "No projects yet"}
+              </Label>
+            )}
+          </>
+        ) : (
+          <>
+            <Field
+              key={page}
+              label="Search chats or projects"
+              value={query}
+              onChangeText={(text) => changeFilter(text)}
+            />
+            <Row>
+              {page !== "Archived" &&
+                ["All", "Pinned", "Agents"].map((k) => (
+                  <Button
+                    key={k}
+                    selected={k === scope}
+                    onPress={() => changeFilter(query, k)}
+                  >
+                    {k}
+                  </Button>
+                ))}
+              <Button quiet disabled={s.listing} onPress={() => act("refresh")}>
+                Refresh
+              </Button>
+            </Row>
+            {!!s.catalogueError && (
+              <Label variant="error">{s.catalogueError}</Label>
+            )}
+            {s.listing && <LoadingMark label="Loading chats" />}
+            {s.chats.map((chat) => (
+              <Card
+                key={chat.id}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  padding: 9,
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => open(chat)}
+                  style={{ flex: 1, padding: 6 }}
+                >
+                  <Label numberOfLines={2}>{chat.title}</Label>
+                  {(chat.pinned || chat.running || chat.pending) && (
+                    <Label variant="small">
+                      {[
+                        chat.pinned && "Pinned",
+                        chat.running && "Running",
+                        chat.pending && "Input requested",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Label>
+                  )}
+                </Pressable>
+                <Button
+                  quiet
+                  label={"Actions for " + chat.title}
+                  onPress={() => M({ type: "actions", chat })}
+                >
+                  •••
+                </Button>
+              </Card>
+            ))}
+            {!s.listing && !s.chats.length && (
+              <Label variant="muted">No matching chats</Label>
+            )}
+            {s.next && (
+              <Button disabled={s.listing} onPress={() => act("more")}>
+                Load more chats
+              </Button>
+            )}
+          </>
+        )}
+      </ScrollView>
+    );
+  return (
+    <View style={{ flex: 1, flexDirection: "row" }}>
+      {wide && sidebar && page !== "Files" && (
+        <View
+          style={{ width: sidebarWidth }}
+        >
+          {navContent}
+        </View>
+      )}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Row
+          style={{
+            backgroundColor: c.bg,
+            padding: 8,
+            flexWrap: "nowrap",
+          }}
+        >
+          {page !== "Files" && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open navigation"
+              hitSlop={4}
+              onPress={() => (wide ? side(!sidebar) : D(true))}
+              style={{
+                width: 42,
+                height: 42,
+                alignItems: "flex-start",
+                justifyContent: "center",
+                paddingLeft: 10,
+                gap: 5,
+              }}
+            >
+              {[19, 13].map((width) => (
+                <View
+                  key={width}
+                  style={{
+                    width,
+                    height: 2,
+                    borderRadius: 2,
+                    backgroundColor: c.ink,
+                  }}
+                />
+              ))}
+            </Pressable>
+          )}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Label variant="heading" numberOfLines={1}>
+              {title}
+            </Label>
+            {page === "Conversation" && project && (
+              <Label variant="small">{project.name}</Label>
+            )}
+          </View>
+          {page !== "Files" && (
+            <Button quiet onPress={() => nav("New chat")}>
+              New chat
+            </Button>
+          )}
+          {page === "Conversation" && s.selected && (
+            <Button
+              quiet
+              label="Chat actions"
+              onPress={() => M({ type: "actions", chat: s.selected })}
+            >
+              •••
+            </Button>
+          )}
+        </Row>
+        {!s.connected && (
+          <Row style={{ paddingHorizontal: 12 }}>
+            <Label variant="muted">Disconnected</Label>
+            <Button quiet onPress={() => act("reconnect")}>
+              Reconnect
+            </Button>
+          </Row>
+        )}
+        {!!s.notice && (
+          <Row style={{ padding: 8, backgroundColor: c.panel }}>
+            <Label style={{ flex: 1 }}>{s.notice}</Label>
+            <Button quiet onPress={() => act("dismiss")}>
+              Dismiss
+            </Button>
+          </Row>
+        )}
+        {content}
+      </View>
+      {drawer && !wide && (
+        <Modal
+          transparent
+          animationType="none"
+          visible
+          onRequestClose={() => D(false)}
+        >
+          <View
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              backgroundColor: "#101d1980",
+            }}
+          >
+            <Entrance
+              drawer
+              accessibilityViewIsModal
+              style={{
+                width: sidebarWidth,
+                backgroundColor: c.panel,
+
+              }}
+            >
+              {navContent}
+            </Entrance>
+            <Pressable
+              accessible={false}
+              onPress={() => D(false)}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </Modal>
+      )}
+      {menu && (
+        <Sheet
+          title={
+            {
+              actions: a?.title,
+              rename: "Rename chat",
+              move: "Move to project",
+              archive: a?.archived ? "Restore chat?" : "Archive chat?",
+              delete: "Delete archived chat?",
+              project: p ? "Rename project" : "New project",
+              password: "Change password",
+              logout: "Sign out?",
+              preview: menu.name,
+              download: "Android app",
+            }[menu.type]
+          }
+          close={close}
+        >
+          {menu.type === "actions" && (
+            <>
+              <Button
+                onPress={() => {
+                  act("pin", { id: a.id });
+                  close();
+                }}
+              >
+                {a.pinned ? "Unpin" : "Pin"}
+              </Button>
+              <Button
+                disabled={!s.connected}
+                onPress={() => chatForm("rename")}
+              >
+                Rename
+              </Button>
+              <Button
+                disabled={!s.connected || !s.projects.length}
+                onPress={() => chatForm("move")}
+              >
+                Move to project
+              </Button>
+              <Button
+                disabled={!s.connected || archiveBlocked}
+                onPress={() => chatForm("archive")}
+              >
+                {a.archived ? "Restore" : "Archive"}
+              </Button>
+              {a.archived && (
+                <Button
+                  disabled={!s.connected || archiveBlocked}
+                  onPress={() => chatForm("delete")}
+                >
+                  Delete
+                </Button>
+              )}
+              {project &&
+                s.capabilities.projectFiles &&
+                a.projectId === project.id && (
+                  <Button onPress={() => fileScreen(project)}>
+                    Project files
+                  </Button>
+                )}
+            </>
+          )}
+          {menu.type === "rename" && (
+            <Form
+              fields={[{ label: "Name", key: "name", value: a.title }]}
+              submit={async (v) => {
+                await request("rename", { id: a.id, ...v });
+                close();
+              }}
+            />
+          )}
+          {menu.type === "move" &&
+            s.projects.map((p) => (
+              <Button
+                key={p.id}
+                onPress={() => {
+                  act("move", { id: a.id, projectId: p.id });
+                  close();
+                }}
+              >
+                {p.name}
+              </Button>
+            ))}
+          {["delete", "archive"].includes(menu.type) && (
+            <Form
+              description={
+                menu.type === "delete"
+                  ? "Permanently delete this conversation from the server?"
+                  : a.title
+              }
+              button={
+                menu.type === "delete"
+                  ? "Delete chat"
+                  : a.archived
+                    ? "Restore"
+                    : "Archive"
+              }
+              submit={async () => {
+                await request(menu.type, { id: a.id });
+                close();
+              }}
+            />
+          )}
+          {menu.type === "project" && (
+            <Form
+              fields={[
+                { key: "name", label: "Project name", value: p?.name },
+                ...(!p
+                  ? [
+                      {
+                        key: "folders",
+                        label: "Folder paths, one per line",
+                        multiline: true,
+                        optional: true,
+                        value: s.capabilities.workspaceRoot,
+                      },
+                    ]
+                  : []),
+              ]}
+              submit={async (v) => {
+                const folders = [
+                  ...new Set(
+                    (v.folders || "")
+                      .split("\n")
+                      .map((x) => x.trim())
+                      .filter(Boolean),
+                  ),
+                ];
+                if (
+                  v.name.trim().length > 200 ||
+                  folders.length > 8 ||
+                  folders.some((x) => !x.startsWith("/"))
+                )
+                  throw Error(
+                    "Use a name up to 200 characters and up to eight absolute folder paths.",
+                  );
+                await request("saveProject", {
+                  id: p?.id,
+                  key: menu.key,
+                  name: v.name.trim(),
+                  folders,
+                });
+                close();
+                if (!p) G("Chats");
+              }}
+            />
+          )}
+          {menu.type === "password" && (
+            <Form
+              fields={[
+                { key: "old", label: "Current password", secret: true },
+                { key: "password", label: "New password", secret: true },
+              ]}
+              submit={(v) => request("password", v)}
+            />
+          )}
+          {menu.type === "logout" && (
+            <Form
+              description={"Sign out of " + s.username + " on this device?"}
+              button="Sign out"
+              submit={() => request("logout")}
+            />
+          )}
+          {menu.type === "download" &&
+            (menu.error ? (
+              <Label variant="error">{menu.error}</Label>
+            ) : menu.manifest ? (
+              <ApkDownload manifest={menu.manifest} />
+            ) : (
+              <LoadingMark label="Checking for updates" />
+            ))}
+          {menu.type === "preview" &&
+            (menu.loading ? (
+              <LoadingMark label="Loading preview" />
+            ) : (
+              <>
+                {menu.image && (
+                  <Image
+                    source={{ uri: menu.image }}
+                    resizeMode="contain"
+                    style={{ height: 320, width: "100%" }}
+                  />
+                )}
+                {menu.text != null && (
+                  <Label selectable variant="mono">
+                    {menu.text}
+                  </Label>
+                )}
+                {menu.truncated && (
+                  <Label variant="small">Showing the first 32 KB</Label>
+                )}
+                {!!menu.mime && <Label>{menu.mime}</Label>}
+                <Row>
+                  <Button onPress={() => act("download", menu.params)}>
+                    Save file
+                  </Button>
+                  <Button onPress={() => act("external", menu.params)}>
+                    Open in viewer
+                  </Button>
+                </Row>
+              </>
+            ))}
+        </Sheet>
+      )}
+    </View>
+  );
+}
+
+export default function App() {
+  const [s, set] = useState(null),
+    [error, E] = useState(""),
+    reduced = useReducedMotion(),
+    scheme = useColorScheme(),
+    c = React.useMemo(() => palette(s?.theme || "binance", scheme), [s?.theme, scheme]);
+  useEffect(() => {
+    let live = true,
+      seen = false;
+    const unsub = subscribe((value) => {
+      seen = true;
+      set(value);
+    });
+    dispatch("snapshot")
+      .then((value) => {
+        if (live && !seen && value) set(value);
+      })
+      .catch((e) => {
+        if (live) E(e.message);
+      });
+    return () => {
+      live = false;
+      unsub();
+    };
+  }, []);
+  function request(op, params = {}) {
+    return dispatch(
+      op,
+      s?.signedIn ? { ...params, _account: s.accountId ?? s.username } : params,
+    );
+  }
+  async function act(op, params) {
+    try {
+      return await request(op, params);
+    } catch (e) {
+      E(e.message);
+    }
+  }
+  return (
+    <Motion.Provider
+      value={{ duration: speeds[s?.motion] || speeds.fast, reduced }}
+    >
+      <Colors.Provider value={c}>
+        <KeyboardAvoidingView
+          style={{ flex: 1, backgroundColor: c.bg }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <StatusBar
+            barStyle={c.dark ? "light-content" : "dark-content"}
+            backgroundColor={c.bg}
+          />
+          {!!error && (
+            <Card>
+              <Label variant="error">{error}</Label>
+              <Button onPress={() => E("")}>Dismiss</Button>
+            </Card>
+          )}
+          {!s || s.starting ? (
+            <View
+              style={{
+                flex: 1,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <LoadingMark size={56} label="Loading Custom Codex" />
+            </View>
+          ) : s.signedIn ? (
+            <Workspace
+              key={s.accountId || s.username}
+              s={s}
+              request={request}
+              act={act}
+              report={E}
+            />
+          ) : (
+            <Login s={s} act={act} />
+          )}
+          <BrowserUpdate />
+        </KeyboardAvoidingView>
+      </Colors.Provider>
+    </Motion.Provider>
+  );
+}

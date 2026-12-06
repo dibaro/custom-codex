@@ -1,0 +1,830 @@
+const { chromium } = require("playwright-core");
+const fs = require("node:fs/promises"),
+  path = require("node:path");
+const assert = require("node:assert/strict");
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome",
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+  });
+  const page = await browser.newPage({ viewport: { width: 420, height: 880 } }),
+    errors = [];
+  page.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.error(e.message);
+  });
+  const dir = path.resolve(__dirname, "../build/web");
+  const apk = Buffer.from("signed package fixture");
+  const apkHash = require("node:crypto").createHash("sha256").update(apk).digest("hex");
+  await page.addInitScript(() => {
+    const fetchResource = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetchResource(...args);
+      if (!response.url.endsWith(".apk")) return response;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const middle = Math.floor(bytes.length / 2);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, middle));
+          window.finishUpdateDownload = () => {
+            controller.enqueue(bytes.slice(middle));
+            controller.close();
+          };
+        }
+      }));
+    };
+  });
+  const clipboardPng = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR4nGPUCO1hYGBgYGBgYoABABJ6AQ2KRyevAAAAAElFTkSuQmCC";
+  let signed = false;
+  let releaseLogin, releaseRead;
+  const loginGate = new Promise(resolve => { releaseLogin = resolve; });
+  const readGate = new Promise(resolve => { releaseRead = resolve; });
+  let advertised = require("../package.json").version;
+  const historyCode = "Hi from **Codex**\n\n```jsx\nconst greeting = 'hello';\n```\n\n```\ndef greet(name):\n    return name\n```" +
+    "\n\n| Expression | How to use it |\n| :--- | :---: |\n| **self-reliance** · vocabulary | Preparing their own meals can help teenagers develop self-reliance. |\n| **manage a budget** | A `budget` example with an escaped \\| pipe. |";
+  const reportName = "گزارش #1 100%.pdf", reportPath = "/tmp/" + reportName;
+  const reportBytes = Buffer.from("%PDF-1.7\nfixture");
+  const binaryBytes = Buffer.from([0, 255, 17, 42]);
+  const thread = {
+    id: "a",
+    name: "Sample conversation",
+    status: { type: "idle" },
+    projectId: "p",
+    cwd: "/tmp/p",
+  };
+  const earlier = { id: "earlier", status: "completed", items: [] };
+  const attached = { type: "localImage", path: "/uploads/example.png" };
+  const command = "git status --short";
+  const history = [earlier, { id: "t", status: "completed", items: [
+    { id: "first-input", type: "userMessage", content: [{ type: "text", text: "Initial request" }] },
+    { id: "edit-input", type: "userMessage", content: [{ type: "text", text: "Original follow-up" }, attached] },
+    { id: "cmd", type: "commandExecution", command, aggregatedOutput: "Sample output" },
+    { id: "reply", type: "agentMessage", text: historyCode + '\n\n:codex-file-citation{path="' + reportPath + '" purpose="output"}\n\n[Archive](archive.custom)' },
+  ] }];
+  let wrongBoundary = true, editedTurns = 0;
+  const calls = [];
+  let peer, sequence = 0, reconnectGate, uploadGate;
+  const event = (method,params) => peer.send(JSON.stringify({type:'event',epoch:'test',sequence:++sequence,message:{method,params}}));
+  await page.route("https://workspace.test/**", async (route) => {
+    const u = new URL(route.request().url()),
+      p = u.pathname;
+    if (p === "/downloads/web.json") return route.fulfill({ json: {
+      applicationId: "dev.nulltogeek.codexremote.web", versionName: advertised, sha256: apkHash, size: apk.length,
+    }});
+    if (p === "/downloads/" + apkHash + ".apk") return route.fulfill({body: apk});
+    if (p.startsWith("/v1/")) {
+      const response = (data, status = 200) =>
+        route.fulfill({ status, json: data });
+      if (p === "/v1/browser/login") {
+        await loginGate;
+        signed = true;
+        return response({ user: { id: "1", username: "reader" } });
+      }
+      if (p === "/v1/browser/logout") {
+        signed = false;
+        return response({});
+      }
+      if (!signed) return response({ error: "Sign in" }, 401);
+      if (p === "/v1/host")
+        return response({
+          user: { id: "1", username: "reader" },
+          capabilities: {
+            projectFiles: true,
+            accessModes: ["host", "read-only"],
+          },
+        });
+      if (p === "/v1/projects")
+        return response({
+          projects: [
+            { id: "p", name: "Sample project", rootPaths: ["/tmp/p"] },
+            { id: "another", name: "Another project", rootPaths: [] },
+          ],
+          assignments: { a: "p" },
+        });
+      if (p === "/v1/history") return response({ data: [
+        thread, {...thread, id:"b", name:"Another conversation"},
+        ...Array.from({length:8}, (_, i) => ({...thread, id:"older-" + i, name:"Older chat " + i})),
+      ] });
+      if (p === "/v1/chat-file") {
+        const args = route.request().postDataJSON();
+        assert.equal(args.threadId, "a");
+        assert.equal(args.itemId, "reply");
+        assert.equal(args.turnId, "t");
+        assert([reportPath, "archive.custom"].includes(args.source));
+        return route.fulfill({contentType:"application/octet-stream", body:args.source === reportPath ? reportBytes : binaryBytes});
+      }
+      if (p === "/v1/attachments") {
+        if (uploadGate) await uploadGate;
+        if (route.request().headers()["content-type"] === "image/png") {
+          assert.equal(route.request().postDataBuffer().subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+          return response({id:"pasted",name:"clipboard.png",mimeType:"image/png",input:{type:"localImage",path:"/uploads/clipboard.png"}});
+        }
+        assert.equal(route.request().postDataBuffer().toString(), "Attachment content");
+        return response({id:"file",name:"sample.txt",mimeType:"text/plain",input:{type:"text",text:"Attachment content"}});
+      }
+      if (p === "/v1/files") {
+        const b = route.request().postDataJSON();
+        calls.push(b.action);
+        if (b.action === "list")
+          return response({
+            entries: [{ name: "readme.txt", path: "readme.txt", kind: "file" }],
+          });
+        if (b.action === "read") {
+          await readGate;
+          return response({
+            content: "Sample file",
+            writable: true,
+            revision: "r1",
+          });
+        }
+        if (b.action === "write") {
+          assert.equal(b.revision, "r1");
+          return response({ revision: "r2" });
+        }
+      }
+      return response({});
+    }
+    const f = p === "/" ? "index.html" : p.slice(1);
+    try {
+      return await route.fulfill({
+        body: await fs.readFile(path.join(dir, f)),
+        contentType: {
+          ".html": "text/html",
+          ".png": "image/png",
+          ".ico": "image/x-icon",
+          ".js": "application/javascript",
+        }[path.extname(f)],
+      });
+    } catch {
+      return route.fulfill({ status: 404 });
+    }
+  });
+  await page.routeWebSocket("**/v1/rpc", (ws) =>
+    ws.onMessage(async (raw) => {
+      peer=ws;
+      const { id, method, params } = JSON.parse(raw);
+      if (!id) return;
+      calls.push(method);
+      if (method === "initialize" && reconnectGate) await reconnectGate;
+      const result =
+        {
+          "bridge/subscribe": {
+            epoch: "test",
+            sequence: 0,
+            replayGap: true,
+            pendingRequests: [],
+          },
+          "model/list": { data: [
+            { id: "test", displayName: "Test model", supportedReasoningEfforts: [{ reasoningEffort: "high" }] },
+            { id: "other", displayName: "Other model" },
+          ] },
+          "thread/loaded/list": { data: [] },
+          "thread/read": {
+            thread: { ...thread, id: params?.threadId, turns: history },
+          },
+          "thread/turns/list": {
+            data: params?.threadId === "edited" && !wrongBoundary ? [earlier] : history.slice().reverse(),
+          },
+          "thread/fork": { thread: { ...thread, id: "edited" } },
+          "thread/start": {
+            thread: { ...thread, id: "new", status: { type: "idle" } },
+          },
+          "turn/start": { turn: { id: "turn1" } },
+        }[method] || {};
+      if (method === "thread/fork") {
+        assert.equal(params.threadId, "a");
+        assert.equal(params.beforeTurnId, "t");
+      }
+      if (method === "turn/start" && params.threadId === "edited") {
+        editedTurns++;
+        assert.equal(params.model, "other");
+        assert.deepEqual(params.input, [
+          { type: "text", text: "Initial request" }, { type: "text", text: "Revised follow-up" }, attached,
+        ]);
+      } else if (method === "turn/start") {
+        assert.equal(params.model, "test");
+        assert.equal(params.effort, "high");
+        assert.equal(params.input[0].text, "Test\nmessage");
+        assert.deepEqual(params.input[1], {type:"localImage",path:"/uploads/clipboard.png"});
+      }
+      ws.send(JSON.stringify({ id, result }));
+      if(method==='bridge/respond'){
+        assert.deepEqual(params.result, {answers:{choice:{answers:['One']}}});
+        event('bridge/requestResolved',{requestId:params.requestId});
+      }
+    }),
+  );
+  try {
+    await page.goto("https://workspace.test");
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const checkBrandMark = () => page.waitForFunction(() =>
+      Array.from(document.images).some(img =>
+        img.src.endsWith("/codex-mark.png") && img.complete && img.naturalWidth > 0
+      )
+    );
+    await checkBrandMark();
+    const icon = await page.locator('link[rel="icon"]').getAttribute("href");
+    assert.equal(icon, "/favicon.ico");
+    const iconBytes = await fs.readFile(path.join(dir, icon));
+    assert.equal(iconBytes.readUInt16LE(2), 1);
+    await page.getByLabel("Username", { exact: true }).fill("reader");
+    await page.getByLabel("Password", { exact: true }).fill("demo");
+    await button("Sign in").click();
+    const connecting = page.getByRole("progressbar", {name: "Connecting"});
+    await connecting.waitFor();
+    releaseLogin();
+    await connecting.waitFor({state: "detached"});
+    await button("Open navigation").click();
+    await checkBrandMark();
+    const updateButton = button("App updates");
+    await page.waitForTimeout(170);
+    const settingsBounds = await button("Settings").boundingBox();
+    assert(settingsBounds && settingsBounds.y > 0 && settingsBounds.y + settingsBounds.height < 270);
+    const bounds = await updateButton.boundingBox();
+    assert(bounds && bounds.x < 32 && bounds.x + bounds.width < 420);
+    const projects = button("Projects");
+    const recent = button("Recent chats");
+    const projectRow = button("Sample project");
+    const recentRow = recent.locator("..").getByRole("button", {name: "Sample conversation", exact: true});
+    await projectRow.waitFor();
+    await recentRow.waitFor();
+    assert.equal(await projects.getAttribute("aria-expanded"), "true");
+    await projects.click();
+    await projectRow.waitFor({state: "detached"});
+    await recentRow.waitFor();
+    await recent.click();
+    await recentRow.waitFor({state: "detached"});
+    assert.equal(await projects.getAttribute("aria-expanded"), "false");
+    assert.equal(await recent.getAttribute("aria-expanded"), "false");
+    await button("All chats").waitFor();
+    await button("Archived").waitFor();
+    await button("Close navigation").click();
+    await button("Open navigation").click();
+    assert.equal(await recent.getAttribute("aria-expanded"), "false");
+    await projects.focus();
+    await projects.press("Enter");
+    await projectRow.waitFor();
+    await updateButton.click();
+    await button("Download " + advertised).click();
+    const progress = page.getByRole("progressbar", { name: "APK download" });
+    await page.getByText("50% downloaded").waitFor();
+    assert.equal(await progress.getAttribute("aria-valuenow"), "50");
+    assert.equal(await progress.locator('..').locator('img[src$="/codex-mark.png"]').count(), 1);
+    const downloaded = page.waitForEvent("download");
+    await page.evaluate(() => window.finishUpdateDownload());
+    const file = await downloaded;
+    assert.equal(file.suggestedFilename(), "Custom-Codex-" + advertised + ".apk");
+    assert.deepEqual(await fs.readFile(await file.path()), apk);
+    await button("Close").click();
+    await page.setViewportSize({width: 1200, height: 880});
+    assert.equal(await recent.getAttribute("aria-expanded"), "false");
+    await projectRow.waitFor();
+    const resizeHandle = page.getByLabel("Resize sidebar", {exact:true});
+    const edge = await resizeHandle.boundingBox();
+    const edgeX = edge.x + edge.width / 2, edgeY = edge.y + edge.height / 2;
+    await page.mouse.move(edgeX, edgeY);
+    await page.mouse.down();
+    await page.mouse.move(edgeX + 98, edgeY, {steps:7});
+    await page.mouse.up();
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.desktopWidth === 322);
+    await resizeHandle.focus();
+    await resizeHandle.press("ArrowRight");
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.desktopWidth === 338);
+    const secondProject = button("Another project");
+    const firstBox = await projectRow.boundingBox(), secondBox = await secondProject.boundingBox();
+    await page.mouse.move(firstBox.x + 45, firstBox.y + firstBox.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(500);
+    await page.mouse.move(firstBox.x + 45, secondBox.y + secondBox.height / 2, {steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.projects?.[0] === "another");
+    assert((await projectRow.boundingBox()).y > (await secondProject.boundingBox()).y);
+    await recent.press("Space");
+    await recentRow.waitFor();
+    await recentRow.focus();
+    await recentRow.press("Alt+ArrowDown");
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.recent?.[0] === "b");
+    // The section renders optimistically, before its IndexedDB write completes.
+    await page.evaluate(() => {
+      const dispatch = window.codexDispatch;
+      window.codexDispatch = (op, params) => {
+        const result = dispatch(op, params);
+        if (op === "toggleSidebarSection") window.sectionSaved = result;
+        return result;
+      };
+    });
+    await projects.click();
+    await projectRow.waitFor({state: "detached"});
+    await page.evaluate(() => window.sectionSaved);
+    await page.reload();
+    await page.getByRole("button", {name: "Projects", exact: true, expanded: false}).waitFor();
+    await recentRow.waitFor();
+    await projects.click();
+    await projectRow.waitFor();
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.desktopWidth === 338);
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.recent?.[0] === "b");
+    assert.equal((await resizeHandle.boundingBox()).x, 338 - edge.width);
+    assert((await projectRow.boundingBox()).y > (await secondProject.boundingBox()).y);
+    await projectRow.focus();
+    await projectRow.press("Alt+ArrowUp");
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.projects?.[0] === "p");
+    await button("Settings").click();
+    await page.getByText("Appearance", {exact: true}).waitFor();
+    await updateButton.click();
+    await button("Download " + advertised).waitFor();
+    await button("Close").click();
+    await page.setViewportSize({width: 420, height: 880});
+    await button("Open navigation").click();
+    const cdp = await page.context().newCDPSession(page);
+    async function touchDrag(locator, dx, dy, hold) {
+      const box = await locator.boundingBox(), x = box.x+box.width/2, y = box.y+box.height/2;
+      const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {type,touchPoints:points});
+      await touch("touchStart", [{x,y}]);
+      await page.waitForTimeout(hold);
+      for (let i=1; i<=5; i++) await touch("touchMove", [{x:x+dx*i/5, y:y+dy*i/5}]);
+      await touch("touchEnd", []);
+    }
+    await page.waitForFunction(() => {
+      const node = document.querySelector('[aria-label="Resize sidebar"]');
+      return node && Math.abs(node.getBoundingClientRect().right - 340) < 0.1;
+    });
+    await touchDrag(resizeHandle, -50, 0, 40);
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.drawerWidth === 290);
+    await touchDrag(projectRow, 0, 44, 500);
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.projects?.[0] === "another");
+    // The dotted grip must work immediately, including when the list overflows.
+    await page.setViewportSize({width:420, height:510});
+    const chatGrip = button("Reorder Sample conversation");
+    await recentRow.scrollIntoViewIfNeeded();
+    const scrollOffset = row => {
+      let node = row.parentElement;
+      while (node && getComputedStyle(node).overflowY !== "auto" && getComputedStyle(node).overflowY !== "scroll")
+        node = node.parentElement;
+      return node?.scrollTop;
+    };
+    const startScroll = await recentRow.evaluate(scrollOffset);
+    await touchDrag(recentRow, 0, -65, 15);
+    assert(await recentRow.evaluate(scrollOffset) > startScroll, "Swiping a name scrolls the sidebar");
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.recent?.[0] === "b");
+    await chatGrip.scrollIntoViewIfNeeded();
+    await touchDrag(chatGrip, 0, -44, 20);
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.recent?.[0] === "a", null, {timeout:4000});
+    await page.setViewportSize({width:420, height:880});
+    await chatGrip.click();
+    await button("Move down").click();
+    await page.waitForFunction(() => workspaceSnapshot.sidebarLayout.recent?.[0] === "b");
+    await secondProject.click();
+    await page.waitForFunction(() => workspaceSnapshot.projectId === "another");
+    await button("Open navigation").click();
+    await recentRow.click();
+    await page.waitForFunction(() => workspaceSnapshot.selected?.id === "a");
+    await button("Open navigation").click();
+    await cdp.detach();
+    await button("Search chats").click();
+    await page.getByLabel("Search chats or projects").fill("Sample");
+    await button("Sample conversation").click();
+    await page.getByText("Hi from", { exact: false }).first().waitFor();
+    for (const [filename, source, expected] of [[reportName, reportPath, reportBytes], ["archive.custom", "archive.custom", binaryBytes]]) {
+      const link = page.getByRole("link", {name:"Download " + filename, exact:true});
+      await link.waitFor();
+      const url = new URL(await link.getAttribute("href"), page.url());
+      assert.equal(url.searchParams.get("file"), require("node:crypto").createHash("sha256").update(source).digest("hex"));
+      assert.equal(url.searchParams.get("itemId"), "reply");
+      const [saved] = await Promise.all([page.waitForEvent("download"), link.click()]);
+      assert.equal(saved.suggestedFilename(), filename);
+      assert.deepEqual(await fs.readFile(await saved.path()), expected);
+    }
+    assert.equal(await page.getByText(/:codex-file-citation/).count(), 0);
+    // Return from the picker after the socket closes and finish HTTP after history reloads.
+    let reconnect, finishUpload;
+    reconnectGate = new Promise(resolve => { reconnect = resolve; });
+    uploadGate = new Promise(resolve => { finishUpload = resolve; });
+    await button("Attach a file").click();
+    const pendingFilePicker = page.waitForEvent("filechooser");
+    await button("Files").last().click();
+    const filePicker = await pendingFilePicker;
+    peer.close({code: 1001, reason: "Reconnecting"});
+    await page.waitForFunction(() => !workspaceSnapshot.connected);
+    await filePicker.setFiles({name:"sample.txt", mimeType:"text/plain", buffer:Buffer.from("Attachment content")});
+    await page.waitForFunction(() => workspaceSnapshot.uploading);
+    reconnect();
+    await page.waitForFunction(() => workspaceSnapshot.connected && !workspaceSnapshot.reading);
+    finishUpload();
+    await button("Remove sample.txt").click();
+    assert.equal(await page.getByText("Open a connected chat to attach an image.", {exact:true}).count(), 0);
+    const table = page.getByRole("table");
+    for (const width of [1100, 360]) {
+      await page.setViewportSize({width, height:880});
+      const header = table.getByRole("columnheader", {name:"How to use it"});
+      const example = table.getByRole("cell", {name:/Preparing their own meals/});
+      const term = table.getByText("self-reliance", {exact:true});
+      // Measure all three cells in one layout frame during responsive resizing.
+      const cells = await Promise.all([header.elementHandle(), example.elementHandle(), term.elementHandle()]);
+      const [h, e, t] = await page.evaluate(nodes => nodes.map(node => {
+        const {x, y, height} = node.getBoundingClientRect();
+        return {x, y, height};
+      }), cells);
+      assert(Math.abs(h.x - e.x) < 2 && t.x < e.x && e.y > h.y);
+      assert.equal(await term.evaluate(el => getComputedStyle(el).fontWeight), "700");
+      assert(await example.getByText(/Preparing their own meals/).evaluate(el => getComputedStyle(el.parentElement).textAlign === "center"));
+      assert(!(await table.innerText()).includes("**"));
+      assert((await table.innerText()).includes("pipe."));
+      if (width === 360) assert(e.height > h.height);
+    }
+    await page.setViewportSize({width:420, height:880});
+    for (const token of ["const", "def"]) {
+      const color = await page.getByText(token, {exact:true}).evaluate(el => getComputedStyle(el).color);
+      assert.equal(color, "rgb(217, 169, 252)");
+    }
+    await button("Options").click();
+    await page.getByRole("button", {name: /^Model, /}).click();
+    await button("Back to options").click();
+    const selectedOptions = page.getByText("Test model · High reasoning", {exact: true});
+    await page.getByRole("button", {name: /^Model, /}).click();
+    await button("Test model").click();
+    await page.getByRole("button", {name: /^Reasoning effort, /}).click();
+    await button("high").click();
+    await button("Close").click();
+    await selectedOptions.waitFor();
+    await button("Options").click();
+    await page.getByRole("button", {name: /^Model, /}).click();
+    await button("Other model").click();
+    await button("Close").click();
+    await page.getByText("Other model", {exact:true}).waitFor();
+    await selectedOptions.waitFor({state:"detached"});
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin:"https://workspace.test"});
+    const userText = page.getByText("Original follow-up", {exact: true});
+    await userText.dblclick({position:{x:10,y:10}});
+    assert.equal(await page.evaluate(() => getSelection().toString()), "Original");
+    for (const [label, expected] of [["Copy code", "const greeting = 'hello';"], ["Copy answer", history[1].items.find(item => item.id === "reply").text]]) {
+      await button(label).first().click();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+    }
+    assert.equal(await page.getByText("Sample output", {exact:true}).count(), 0);
+    await button("Command · " + command).click();
+    await button("Copy command").click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), command);
+    await page.getByText("Sample output", {exact:true}).waitFor();
+    await button("Close").click();
+    await page.getByLabel("Message Codex").fill("Unsent original draft");
+    const editFollowUp = () => button("Edit message").last().click();
+    await editFollowUp();
+    const editor = page.getByLabel("Edited message");
+    assert.equal(await editor.inputValue(), "Original follow-up");
+    await editor.fill("Discard this change");
+    await button("Remove example.png").click();
+    await button("Cancel").click();
+    assert(!calls.includes("thread/fork"));
+    await editFollowUp();
+    assert.equal(await editor.inputValue(), "Original follow-up");
+    await button("Remove example.png").waitFor();
+    await editor.fill("Revised follow-up");
+    await button("Save & resend").click();
+    await page.getByText(/could not copy the history/).waitFor();
+    assert.equal(editedTurns, 0);
+    wrongBoundary = false;
+    await button("Save & resend").click();
+    await page.waitForFunction(() => workspaceSnapshot.selected?.id === "edited" && !workspaceSnapshot.sending);
+    assert.equal(editedTurns, 1);
+    await button("Open navigation").click();
+    await button("Search chats").click();
+    await page.getByLabel("Search chats or projects").fill("Sample");
+    await button("Sample conversation").click();
+    await page.getByText("Original follow-up", {exact:true}).waitFor();
+    await page.waitForFunction(() => workspaceSnapshot.draft === "Unsent original draft");
+    await button("Open navigation").click();
+    await button("All projects").click();
+    await button("Files").click();
+    await button("readme.txt").click();
+    const loadingFile = page.getByRole("progressbar", {name: "Working with project files"});
+    await loadingFile.waitFor();
+    releaseRead();
+    await loadingFile.waitFor({state: "detached"});
+    await page.getByLabel("File contents").fill("Edited");
+    await button("Save file").click();
+    await page.getByText("Saved", { exact: true }).waitFor();
+    await button("Back").click();
+    await button("Back").click();
+    await button("New chat").first().click();
+    const prompt = page.getByLabel("Message Codex");
+    await page.getByRole("heading", {name: "What would you like to build?"}).waitFor();
+    await checkBrandMark();
+    await button("Options").click();
+    await page.getByRole("button", {name: /^Model, /}).click();
+    await button("Test model").click();
+    await page.getByRole("button", {name: /^Reasoning effort, /}).click();
+    await button("high").click();
+    await button("Close").click();
+    await selectedOptions.waitFor();
+    for (const width of [1600, 960, 360]) {
+      await page.setViewportSize({width, height: 780});
+      await page.waitForFunction(w => {
+        const rect = document.getElementById("chat-composer").getBoundingClientRect();
+        return rect.width <= 700 && rect.x > 0 && rect.right < w;
+      }, width);
+      const box = await prompt.boundingBox();
+      assert(box.y > 90 && box.y < 540);
+      await prompt.focus();
+      const borderless = await prompt.evaluate(input => ({
+        input: getComputedStyle(input).borderTopWidth,
+        outline: getComputedStyle(input).outlineStyle,
+        box: getComputedStyle(input.parentElement).borderTopWidth,
+      }));
+      assert.deepEqual(borderless, {input:"0px", outline:"none", box:"0px"});
+      const summary = await selectedOptions.boundingBox();
+      const send = await button("Send").boundingBox();
+      assert(summary.width > 0 && summary.x >= 0 && summary.x + summary.width <= width);
+      assert(summary.y + summary.height <= send.y || summary.x + summary.width <= send.x);
+    }
+    await button("Fix a problem").click();
+    assert.equal(await prompt.inputValue(), "Help me investigate and fix ");
+    assert(await prompt.evaluate(input => document.activeElement === input));
+    await button("Options").click();
+    await page.getByRole("button", {name: /^Mode, /}).click();
+    await button("Chat").click();
+    await button("Close").click();
+    await button("Make a plan").click();
+    assert.equal(await prompt.inputValue(), "Help me make a plan for ");
+    await button("Options").click();
+    await page.getByRole("button", {name: /^Mode, /}).click();
+    await button("Codex").click();
+    await button("Close").click();
+    await page.context().grantPermissions(["clipboard-read","clipboard-write"], {origin:"https://workspace.test"});
+    await page.evaluate(async (png) => {
+      const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
+      await navigator.clipboard.write([new ClipboardItem({"image/png":new Blob([bytes],{type:"image/png"})})]);
+    }, clipboardPng);
+    await prompt.fill("Test message");
+    await prompt.press("Control+v");
+    await button("clipboard.png").click();
+    await page.getByRole('dialog').locator('img[src^="data:image/png;base64,"]').waitFor({state:'attached'});
+    await button("Close").click();
+    await button("Remove clipboard.png").click();
+    assert.equal(await prompt.inputValue(),"Test message");
+    await button("Attach a file").click();
+    await button("Paste image").click();
+    await button("clipboard.png").waitFor();
+    await prompt.focus();
+    await prompt.evaluate(node => node.setSelectionRange(4, 5));
+    await prompt.press("Control+Enter");
+    assert.equal(await prompt.inputValue(), "Test\nmessage");
+    assert.equal(await prompt.evaluate(node => node.selectionStart), 5);
+    await prompt.dispatchEvent("keydown", {key:"Enter", isComposing:true});
+    assert.equal(calls.filter(method => method === "turn/start").length, 1);
+    await prompt.press("Enter");
+    await page.waitForFunction(() =>
+      workspaceSnapshot?.selected?.id === "new",
+    );
+    event('turn/started',{threadId:'new',turn:{id:'turn1',status:'inProgress'}});
+    const waiting = page.getByRole("progressbar", { name: "Waiting for Codex" });
+    await waiting.waitFor();
+    assert.equal(await waiting.locator('img[src$="/codex-mark.png"]').count(), 1);
+    const transform = await waiting.evaluate(el => getComputedStyle(el).transform);
+    await page.waitForFunction(initial => {
+      const logo = document.querySelector('[aria-label="Waiting for Codex"]');
+      return logo && getComputedStyle(logo).transform !== initial;
+    }, transform);
+    await page.emulateMedia({reducedMotion: "reduce"});
+    await page.waitForFunction(() => {
+      const logo = document.querySelector('[aria-label="Waiting for Codex"]');
+      return logo && getComputedStyle(logo).transform === "none";
+    });
+    const shellEvent = (method, item) => event(method, {threadId:"new", turnId:"turn1", item});
+    const firstCommand = {id:"one", type:"commandExecution", command:"npm test"};
+    const secondCommand = {id:"two", type:"commandExecution", command:"git diff"};
+    shellEvent("item/started", {...firstCommand, status:"inProgress"});
+    shellEvent("item/started", {...secondCommand, status:"inProgress"});
+    await button("Running · npm test").click();
+    event("item/commandExecution/outputDelta", {threadId:"new", turnId:"turn1", itemId:"one", delta:"Test output"});
+    event("item/commandExecution/outputDelta", {threadId:"new", turnId:"turn1", itemId:"two", delta:"Diff output"});
+    await page.getByRole("dialog").getByText("Test output", {exact:true}).waitFor();
+    assert.equal(await page.getByText("Diff output", {exact:true}).count(), 0);
+    shellEvent("item/completed", {...firstCommand, status:"failed", exitCode:1, aggregatedOutput:"Test output"});
+    await page.getByText("Failed · Exit 1", {exact:true}).waitFor();
+    await button("Close").click();
+    shellEvent("item/completed", {...secondCommand, status:"completed", exitCode:0, aggregatedOutput:"Diff output"});
+    await button("Completed · git diff").click();
+    await page.getByRole("dialog").getByText("Diff output", {exact:true}).waitFor();
+    assert.equal(await page.getByText("Test output", {exact:true}).count(), 0);
+    await button("Close").click();
+    event('item/agentMessage/delta',{threadId:'new',turnId:'turn1',itemId:'live',delta:'Streaming reply'});
+    await page.getByText('Streaming reply',{exact:true}).first().waitFor();
+    await page.getByTestId('live-cursor').waitFor();
+    await waiting.waitFor({state: 'detached'});
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    const timeline = await page.getByTestId('live-cursor').evaluateHandle(cursor => {
+      let node = cursor.parentElement;
+      while (node && !["auto", "scroll"].includes(getComputedStyle(node).overflowY))
+        node = node.parentElement;
+      return node;
+    });
+    const delta = text => event('item/agentMessage/delta', {
+      threadId: 'new', turnId: 'turn1', itemId: 'live', delta: text,
+    });
+    const atBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop < 2;
+    const latest = button('Latest message ↓');
+    const position = () => timeline.evaluate(el => el.scrollTop);
+    async function growReply(text) {
+      const previous = await timeline.evaluate(el => ({offset: el.scrollTop, height: el.scrollHeight}));
+      delta(text);
+      await page.waitForFunction(({el, height}) => el.scrollHeight > height + 20, {el: timeline, height: previous.height});
+      await latest.waitFor();
+      assert(Math.abs(await position() - previous.offset) < 2, 'Streaming moved the viewport');
+    }
+    const card = page.getByTestId("composer-card");
+    for (const width of [1600, 360]) {
+      await page.setViewportSize({width, height: 780});
+      await page.waitForFunction(({el, width}) => {
+        const bar = document.querySelector('[data-testid="composer-card"]').getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + 3, bar.top + bar.height / 2);
+        return rect.bottom >= bar.bottom && el.contains(hit) && bar.height <= (width > 1000 ? 64 : 116);
+      }, {el: timeline, width});
+      for (const control of [prompt, button("Attach a file"), button("Options"), button("Stop"), button("Queue")]) {
+        const bounds = await control.boundingBox();
+        assert(bounds && bounds.width >= 40 && bounds.x >= 0 && bounds.x + bounds.width <= width);
+      }
+    }
+    await growReply("\n\n" + "A line of the live reply.\n\n".repeat(32));
+    await latest.click();
+    await page.waitForFunction(atBottom, timeline);
+    const lastAction = await button("Copy answer").last().boundingBox();
+    assert(lastAction.y + lastAction.height <= (await card.boundingBox()).y,
+      "The final message action must scroll clear of the floating composer");
+    await growReply("More lines after the manual jump.\n\n".repeat(8));
+    const chatBounds = await timeline.boundingBox();
+    await page.mouse.move(chatBounds.x + chatBounds.width / 2, chatBounds.y + chatBounds.height / 2);
+    const beforeWheel = await position();
+    await page.mouse.wheel(0, -320);
+    await page.waitForFunction(({el, before}) => el.scrollTop < before - 100, {el: timeline, before: beforeWheel});
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await growReply("Another line while reading.\n\n".repeat(8));
+    await page.getByLabel('Message Codex').fill('Next prompt');
+    await prompt.press('Enter');
+    await page.getByText('waiting · Next prompt').waitFor();
+    await button('Remove').click();
+    event('bridge/requestPending',{requestId:'q1',method:'item/tool/requestUserInput',params:{threadId:'new',questions:[{id:'choice',question:'Pick one',options:[{label:'One'}]}]}});
+    await button('One').click();
+    await button('Send answers').click();
+    await page.getByText('Input requested',{exact:true}).waitFor({state:'hidden'});
+    event('turn/completed',{threadId:'new',turn:{id:'turn1',status:'completed'}});
+    await page.getByTestId('live-cursor').waitFor({state:'detached'});
+    await button('Attach a file').click();
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),button('Files').click()]);
+    await chooser.setFiles({name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('Attachment content')});
+    await button('sample.txt').click();
+    await page.getByText('Attachment content',{exact:true}).waitFor();
+    await button('Close').click();
+    await button('Remove sample.txt').click();
+    await page.evaluate(() => navigator.clipboard.writeText("Ordinary pasted text"));
+    await prompt.fill("");
+    await prompt.press("Control+v");
+    assert.equal(await prompt.inputValue(), "Ordinary pasted text");
+    // One tap on Latest must reach the real last row, including when an active,
+    // already-loaded page mixes tall replies with many short command rows.
+    const beforeBusyHistory = await page.evaluate(() => workspaceSnapshot);
+    await page.evaluate(() => {
+      const entries = Array.from({length:64}, (_, i) =>
+        i === 63 ? {id:"tail", type:"agentMessage", text:"Last reply before the next command"} :
+        i % 8 === 0 ? {id:"reply-"+i, type:"agentMessage", text:("A paragraph in the investigation. ".repeat(20)+"\n\n").repeat(16)} :
+        {id:"cmd-"+i, type:"commandExecution", command:"Inspect file "+i, status:"completed", text:"Output "+i});
+      receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, selected:{id:"busy-history",title:"Long active conversation"},
+        entries, active:true, canQueue:true, canSend:false, reading:false}));
+    });
+    await page.getByText("Long active conversation", {exact:true}).waitFor();
+    await latest.click();
+    const lastReply = page.getByText("Last reply before the next command", {exact:true});
+    await lastReply.waitFor({state:"attached", timeout:4000});
+    await page.waitForFunction(end => {
+      const rect = end.getBoundingClientRect();
+      return rect.top > 0 && rect.bottom <= document.querySelector('[data-testid="composer-card"]').getBoundingClientRect().top;
+    }, await lastReply.elementHandle(), {timeout:4000});
+    for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:820});
+      await lastReply.evaluate(async end => {
+        let list = end.parentElement;
+        while (list && !["auto","scroll"].includes(getComputedStyle(list).overflowY)) list = list.parentElement;
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        for (const fraction of [0.2,0.93,0.47,1]) {
+          list.scrollTop = fraction * (list.scrollHeight-list.clientHeight);
+          await frame();
+          const top = list.getBoundingClientRect().top;
+          const bottom = document.querySelector('[data-testid="composer-card"]').getBoundingClientRect().top;
+          const walker = document.createTreeWalker(list,NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          let found = false;
+          while (walker.nextNode()) {
+            if (!walker.currentNode.textContent.trim()) continue;
+            range.selectNodeContents(walker.currentNode);
+            if ([...range.getClientRects()].some(r => r.height && r.bottom > top && r.top < bottom)) {
+              found = true; break;
+            }
+          }
+          if (!found) throw Error("Blank transcript at scroll fraction "+fraction);
+        }
+      });
+    }
+    await page.setViewportSize({width:360,height:780});
+    await page.evaluate(s => receiveWorkspaceState(JSON.stringify(s)), beforeBusyHistory);
+    // Open a history larger than the first page, then read an older row while updates arrive.
+    history[0].items = Array.from({length: 90}, (_, n) => ({
+      id: "history-" + n, type: "agentMessage", text: "Earlier reply " + n,
+    }));
+    await button("Open navigation").click();
+    await button("Search chats").click();
+    await page.getByLabel("Search chats or projects").fill("Sample");
+    await button("Sample conversation").click();
+    // Scroll into the older replies to establish the reading position.
+    const firstPassage = page.getByText("Earlier reply 31", {exact:true});
+    await firstPassage.waitFor();
+    await firstPassage.hover();
+    await page.mouse.wheel(0, 900);
+    const passage = page.getByText("Earlier reply 43", {exact:true});
+    await passage.waitFor();
+    await passage.evaluate(el => el.scrollIntoView({block:"center"}));
+    const top = () => passage.evaluate(el => el.getBoundingClientRect().top);
+    const originalTop = await top();
+    const firstShown = await page.evaluate(() => workspaceSnapshot.entries[0].id);
+    for (let n = 0; n < 16; n++) {
+      event("item/completed", {threadId:"a", turnId:"t", item:{
+        id:"arrival-" + n, type:"agentMessage", text:"Additional reply " + n,
+      }});
+    }
+    await page.waitForFunction(() => workspaceSnapshot.entries.at(-1)?.id === "arrival-15");
+    assert.equal(await page.evaluate(() => workspaceSnapshot.entries[0].id), firstShown,
+      "Incoming messages evicted the history being read");
+    assert(Math.abs(await top() - originalTop) < 2, "The older message moved on screen");
+    const historyList = await passage.evaluateHandle(el => {
+      while (el && !["auto", "scroll"].includes(getComputedStyle(el).overflowY)) el = el.parentElement;
+      return el;
+    });
+    const readingOffset = await historyList.evaluate(el => el.scrollTop);
+    assert(readingOffset > 0);
+    const previousFocus = button("Copy answer").first();
+    await previousFocus.evaluate(el => el.focus({preventScroll:true}));
+    assert((await previousFocus.boundingBox()).y < 0, "Fixture needs an offscreen focus target");
+    // A sheet can appear without pointer focus transferring first, e.g. an update prompt.
+    await button("Options").evaluate(el => el.click());
+    await page.getByRole("dialog").waitFor();
+    await button("Close").click();
+    await page.waitForFunction(el => document.activeElement === el, await previousFocus.elementHandle());
+    assert.equal(await historyList.evaluate(el => el.scrollTop), readingOffset, "Closing a sheet scrolled to an old focus target");
+    await prompt.fill("Draft while reading");
+    assert.equal(await historyList.evaluate(el => el.scrollTop), readingOffset, "Typing moved the chat history");
+    event("item/completed", {threadId:"a", turnId:"t", item:{
+      id: firstShown, type:"agentMessage", text:"Earlier tool result expanded. ".repeat(160)
+    }});
+    await page.waitForFunction(() => workspaceSnapshot.entries[0].text.startsWith("Earlier tool result expanded."));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await historyList.evaluate(el => el.scrollTop), readingOffset, "A layout change scrolled the conversation");
+    assert(Math.abs(await top() - originalTop) < 2, "Revising an offscreen row displaced the reading passage");
+    await historyList.evaluate(el => { el.scrollTop = 0; });
+    await page.getByText(/^Earlier tool result expanded/).first().waitFor();
+    await button("Load earlier messages").click();
+    const olderPassage = page.getByText("Earlier reply 4", {exact:true});
+    await olderPassage.evaluate(el => el.scrollIntoView({block:"center"}));
+    const earlierTop = await olderPassage.evaluate(el => el.getBoundingClientRect().top);
+    event("item/completed", {threadId:"a", turnId:"t", item:{
+      id:"arrival-after-paging", type:"agentMessage", text:"Another reply after paging",
+    }});
+    await page.waitForFunction(() => workspaceSnapshot.entries.at(-1)?.id === "arrival-after-paging");
+    assert.equal(await page.evaluate(() => workspaceSnapshot.entries[0].id), "history-0");
+    assert(Math.abs(await olderPassage.evaluate(el => el.getBoundingClientRect().top) - earlierTop) < 2);
+    await button("Open navigation").click();
+    await button("Settings").click();
+    await button("Binance").click();
+    await page.waitForFunction(() => workspaceSnapshot.theme === "binance");
+    for (const speed of ["Slow","Normal","Fast","Very fast"]) {
+      await button(speed).click();
+      await page.waitForFunction(value => workspaceSnapshot.motion === value, speed.toLowerCase());
+    }
+    await page.reload();
+    await button("Open navigation").click();
+    await button("Settings").click();
+    await page.waitForFunction(() => workspaceSnapshot.theme === 'binance' && workspaceSnapshot.motion === 'very fast');
+    advertised = "99.0.0";
+    await page.reload();
+    await page.getByText("Update available", {exact: true}).waitFor();
+    await button("Later").click();
+    await button("Open navigation").click();
+    await button("Settings").click();
+    await button("Sign out").click();
+    await button("Sign out").last().click();
+    await button("Sign in").waitFor();
+    assert.deepEqual(errors, []);
+    assert.equal(calls.filter(method => method === "turn/start").length, 2);
+    assert(calls.includes("write"));
+    console.log(
+      "PASS login, history, Markdown, model picker, project file edit, send, streaming, queue, blocking questions, attachments, appearance and logout",
+    );
+  } catch (e) {
+    console.error((await page.locator("body").innerText()).slice(0, 2000));
+    throw e;
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

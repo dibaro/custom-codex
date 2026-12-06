@@ -1,8 +1,6 @@
 # Custom Codex
 
-**A self-hosted Android client for OpenAI Codex.** Chat with Codex, work with
-projects, answer approvals, and browse files from your phone while the Codex
-runtime runs on your Linux server.
+**Self-hosted Android and browser access to OpenAI Codex.** Chat with Codex, work with projects, answer approvals, and browse files while the Codex runtime runs on your Linux server.
 
 Custom Codex combines a native Kotlin/Jetpack Compose app with a Node.js
 HTTP/WebSocket bridge to Codex's `app-server`. It is an independent community
@@ -11,6 +9,8 @@ Codex installation, and your own model-provider access.
 
 [MIT license](LICENSE) · [Getting started](#getting-started) ·
 [Build the Android app](#build-the-android-app) · [Contributing](#contributing)
+
+The current Android and browser clients share a React Native interface and session controller. See [local build and deployment](docs/local-development.md#react-native-workspace).
 
 ## Features
 
@@ -181,18 +181,9 @@ fi
 ./scripts/build-local.sh
 ```
 
-The script runs backend checks and tests, Android unit tests and lint, builds
-signed debug/release APKs, and stages the local update feed. Outputs include:
+The default build creates the React Native Android and browser release. It requires Node.js 22, the project Android toolchain, and the Flutter SDK for compiling and testing the shared Dart session controller. Place the SDK under `.downloads/flutter-sdk` or set `CODEX_FLUTTER_BIN` to its executable.
 
-- `artifacts/codex-remote-debug.apk`
-- `artifacts/codex-remote-release.apk`
-- `artifacts/SHA256SUMS`
-- `artifacts/updates/`
-
-This builds and stages locally; it does not deploy a server or publish APKs.
-The optional [SDK installer](scripts/install-android-sdk.py) installs verified
-SDK tools under `.downloads/`. Set `CODEX_GOOGLE_CDN=1` if you need Google's
-alternate Maven CDN.
+The signed APK is `artifacts/custom-codex-react-native.apk`. Browser files are in `react_native/build/web/`, and the Android discovery manifest is in `artifacts/web-apk-updates/`. Use `./scripts/build-local.sh --legacy-android` for the separate Codex Remote package.
 
 Both variants currently use the development signing configuration for
 sideloading. Configure your own private release signing setup before distributing
@@ -214,7 +205,8 @@ behavior, and checks you ran. Do not include credentials, account records,
 private chat history, or signing keys in reports or commits.
 
 ```text
-app/        Native Android app and Android tests
+react_native/  Shared React Native UI, Android host and browser build
+app/        Legacy Codex Remote app and Android tests
 bridge/     HTTP/WebSocket adapter, account isolation, and Node.js tests
 scripts/    Build, verification, and deployment helpers
 docs/       Feature guides, architecture, release notes, and verification records

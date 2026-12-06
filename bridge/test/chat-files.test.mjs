@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { outputCitations } from '../output-citations.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
@@ -36,4 +38,26 @@ test('native generated images and paginated replies are supported; oversized out
   const input = { threadId: 'thread', turnId: 'turn', itemId: 'image', source: path };
   await assert.rejects(chatFile(context, input), { status: 413 });
   writeFileSync(path, 'image bytes'); assert.equal((await chatFile(context, input)).name, 'generated.png');
+});
+
+test('output citations download literal filenames in the original assistant item', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'chat-cited-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const name = 'گزارش #1 100%.custom', data = Buffer.from([0, 10, 255]);
+  writeFileSync(join(root, name), data);
+  const cite = ':codex-file-citation{purpose="output" path="' + name + '"}';
+  const example = ':codex-file-citation{path="example.pdf" purpose="output"}';
+  const text = ['Report: ' + cite, '`' + example + '`', '~~~', example, '~~~',
+    ':codex-file-citation{path="source.pdf" purpose="source"}'].join('\n');
+  assert.deepEqual(outputCitations(text).map(ref => ref.path), [name]);
+  const item = {id:'item', type:'agentMessage', text};
+  const context = {call:async () => ({thread:{cwd:root, turns:[{id:'turn',items:[item]}]}})};
+  const ids = {threadId:'thread', turnId:'turn', itemId:'item'};
+  const file = createHash('sha256').update(name).digest('hex');
+  assert.deepEqual(await chatFile(context, {...ids, source:name}), {bytes:data, name});
+  assert.deepEqual(await chatFile(context, {...ids, file}, true), {bytes:data, name});
+  await assert.rejects(chatFile(context, {...ids, source:'example.pdf'}), {status:403});
+  await assert.rejects(chatFile(context, {...ids, file:'0'.repeat(64)}, true), {status:403});
+  item.type = 'userMessage';
+  await assert.rejects(chatFile(context, {...ids, file}, true), {status:403});
 });

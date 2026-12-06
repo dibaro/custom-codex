@@ -15,3 +15,7 @@ dependencyResolutionManagement {
 rootProject.name = "CodexRemote"
 include(":app")
 include(":benchmark")
+include(":flutterWebApk")
+project(":flutterWebApk").projectDir = file("flutter_client/android_web")
+include(":reactNativeApk")
+project(":reactNativeApk").projectDir = file("react_native/android")

@@ -1,0 +1,1 @@
+Drag the sidebar edge to resize it. Hold and drag projects or recent chats to reorder them. The browser and Android app remember sidebar preferences for each account on that device.

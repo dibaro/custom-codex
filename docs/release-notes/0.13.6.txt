@@ -1,0 +1,1 @@
+Press Enter in the chat composer to send, or Ctrl+Enter to insert a new line. During an active reply, Enter queues the message.

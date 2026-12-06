@@ -1,0 +1,2 @@
+Edit a sent message and resend it in a separate chat with the earlier history.
+Touch and hold message text to select it. Copy an individual command, a code block, or the whole answer.

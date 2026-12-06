@@ -1,0 +1,1 @@
+Turn off automatic scroll adjustments across the workspace, including browser layout changes and Android focus changes. Scroll manually or tap Latest message to move through a chat.

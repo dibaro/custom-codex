@@ -1,0 +1,1 @@
+Settings now has its own row directly below New chat in the sidebar. Tap it to change the theme or animation speed.

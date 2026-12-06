@@ -1,0 +1,1 @@
+Tap a project or recent chat to open it. Drag its dotted handle to reorder it immediately, or tap the handle and choose Move up or Move down.

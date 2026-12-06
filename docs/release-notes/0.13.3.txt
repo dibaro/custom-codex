@@ -1,0 +1,1 @@
+Paste a copied image into the chat message box, or choose Attach → Paste image. Review or remove the attachment before sending.

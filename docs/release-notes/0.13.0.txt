@@ -1,0 +1,1 @@
+Chat now highlights code, distinguishes your messages, and shows a live reply cursor. Choose Binance and adjust animation speed in Settings. The redesigned sidebar brings search, projects, and recent chats together. Available updates appear automatically.

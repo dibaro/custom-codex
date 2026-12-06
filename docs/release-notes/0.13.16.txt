@@ -1,0 +1,1 @@
+A redesigned chat composer with one-tap attachments, file previews, and a model and reasoning selector. Attachment and option pickers open as bottom sheets on narrow screens.

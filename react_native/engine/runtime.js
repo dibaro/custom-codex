@@ -1,0 +1,176 @@
+// Runs at the production origin in a browser or the APK's bundled session document.
+let workspaceSnapshot = null;
+let nativePort = null;
+window.receiveWorkspaceState = (raw) => {
+  workspaceSnapshot = JSON.parse(raw);
+  if (nativePort) nativePort.postMessage(JSON.stringify({ state: raw }));
+  window.dispatchEvent(
+    new CustomEvent("workspace-state", { detail: workspaceSnapshot }),
+  );
+};
+
+function checkSelection(params) {
+  const state = workspaceSnapshot;
+  if (
+    !state?.signedIn ||
+    (state.accountId ?? state.username) !== params._account ||
+    (state.selected?.id ?? "") !== params._thread ||
+    state.projectId !== params.projectId
+  ) {
+    throw Error("The conversation changed. Choose the file again.");
+  }
+}
+let attaching = false;
+async function uploadFiles(files, params) {
+  checkSelection(params);
+  if (attaching || workspaceSnapshot.sending || workspaceSnapshot.uploading)
+    throw Error("Wait for the current attachment or message to finish.");
+  if (workspaceSnapshot.selected?.archived)
+    throw Error("Restore this chat before attaching a file.");
+  attaching = true;
+  try {
+    await readAndUploadFiles(files, params);
+  } finally {
+    attaching = false;
+  }
+}
+async function readAndUploadFiles(files, params) {
+  const limit =
+    workspaceSnapshot.capabilities.maxUploadBytes ?? 20 * 1024 * 1024;
+  for (const file of files) {
+    checkSelection(params);
+    if (file.size === 0 || file.size > limit)
+      throw Error("Choose a non-empty file within the upload limit.");
+    let buffer;
+    if (file.url) {
+      const response = await fetch(file.url);
+      if (!response.ok || !response.body)
+        throw Error("Couldn’t read the selected image or file.");
+      const reader = response.body.getReader(),
+        chunks = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const part = await reader.read();
+          if (part.done) break;
+          size += part.value.length;
+          if (size > limit) throw Error("The file exceeds the upload limit.");
+          chunks.push(part.value);
+        }
+      } finally {
+        await reader.cancel();
+      }
+      buffer = await new Blob(chunks).arrayBuffer();
+    } else buffer = await file.arrayBuffer();
+    checkSelection(params);
+    if (!buffer.byteLength || buffer.byteLength > limit)
+      throw Error("Invalid attachment size.");
+    const error = await window.uploadWorkspaceFile(
+      file.name,
+      file.type || file.mime || "application/octet-stream",
+      new Uint8Array(buffer),
+    );
+    if (typeof error === "string") throw Error(error);
+  }
+}
+let pickerOpen = false;
+function selectFiles(params) {
+  if (pickerOpen) return;
+  pickerOpen = true;
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = params.source !== "camera";
+  if (params.source !== "files") input.accept = "image/*";
+  if (params.source === "camera") input.setAttribute("capture", "environment");
+  input.style.display = "none";
+  document.body.appendChild(input);
+  let timer;
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", focus);
+      input.remove();
+      pickerOpen = false;
+    };
+    const cancel = () => {
+      cleanup();
+      resolve();
+    };
+    const focus = () => {
+      timer = setTimeout(cancel, 1200);
+    };
+    input.oncancel = cancel;
+    input.onchange = () => {
+      const files = Array.from(input.files || []);
+      cleanup();
+      uploadFiles(files, params).then(resolve, reject);
+    };
+    window.addEventListener("focus", focus);
+    input.click();
+  });
+}
+
+window.codexDispatch = async (op, params = {}) => {
+  if (op === "snapshot") return workspaceSnapshot;
+  if (op === "send" && attaching)
+    throw Error("Wait for the attachment to finish before sending.");
+  if (op === "pick" && params.source === "clipboard") {
+    if (!navigator.clipboard?.read)
+      throw Error("Use the Paste command in the message box.");
+    const items = await navigator.clipboard.read();
+    const files = [];
+    for (const item of items) {
+      const type = item.types.find((t) => t.startsWith("image/"));
+      if (type) files.push(await item.getType(type));
+    }
+    if (!files.length)
+      throw Error("Copy an image, then paste it into the message box.");
+    return uploadFiles(
+      files.map(
+        (blob) =>
+          new File([blob], "Pasted image." + blob.type.split("/")[1], {
+            type: blob.type,
+          }),
+      ),
+      params,
+    );
+  }
+  if (op === "pick") return selectFiles(params);
+  if (op === "pickedFiles") return uploadFiles(params.files, params);
+  if (op === "checkUpdate") {
+    location.assign("/mobile/check-update");
+    return;
+  }
+  const reply = JSON.parse(
+    await window.workspaceCommand(op, JSON.stringify(params)),
+  );
+  if (reply.error) throw Error(reply.error);
+  return reply.value;
+};
+window.addEventListener("message", (event) => {
+  if (
+    location.pathname !== "/mobile/session.html" ||
+    event.data !== window.workspaceHandshake ||
+    !window.workspaceHandshake ||
+    event.ports.length !== 1 ||
+    nativePort
+  )
+    return;
+  delete window.workspaceHandshake;
+  nativePort = event.ports[0];
+  nativePort.onmessage = async ({ data }) => {
+    const { id, op, params } = JSON.parse(data);
+    try {
+      const value = await window.codexDispatch(op, params);
+      nativePort.postMessage(
+        JSON.stringify({ id, result: JSON.stringify(value ?? null) }),
+      );
+    } catch (e) {
+      nativePort.postMessage(JSON.stringify({ id, error: e.message }));
+    }
+  };
+  if (workspaceSnapshot)
+    nativePort.postMessage(
+      JSON.stringify({ state: JSON.stringify(workspaceSnapshot) }),
+    );
+});

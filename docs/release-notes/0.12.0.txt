@@ -1,0 +1,1 @@
+The Android and browser workspaces now use React Native. This release keeps your account, conversation history, drafts, queued messages, project files and attachment tools. Android keeps the current package and signing certificate.

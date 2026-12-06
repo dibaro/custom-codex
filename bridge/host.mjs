@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { createRequire } from 'node:module';
 import { WebSocketServer } from 'ws';
+import { serveWebAsset } from './web-assets.mjs';
+import { sameBrowserOrigin, sessionCookie } from './browser-session.mjs';
 import { receiveUpload, serveUploadImage } from './uploads.mjs';
 import { serveAppUpdate, defaultUpdateDirectory } from './app-updates.mjs';
 import { chatFile } from './chat-files.mjs';
@@ -91,7 +93,7 @@ export function readHistory(codexHome, archived = false, cursor = null, searchTe
 }
 
 export function createHost({ broker, token, authentication, port = 8787, bindAddress = '127.0.0.1', codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex'),
-  backendPid, backendVersion = '0.159.2', runtimeMode = 'desktop', liveProjects = () => [],
+  webDirectory = process.env.CODEX_WEB_DIRECTORY, backendPid, backendVersion = '0.159.2', runtimeMode = 'desktop', liveProjects = () => [],
   uploadDirectory = process.env.CODEX_UPLOAD_DIRECTORY ?? join(homedir(), '.local/share/custom-codex/uploads'),
   updateDirectory = process.env.CODEX_APP_UPDATE_DIRECTORY ?? defaultUpdateDirectory, resolveRuntime }) {
   if (!authentication && !token) throw Error('Host authentication is required');
@@ -102,14 +104,36 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
   const uploadsInFlight = new Map(); let totalUploads = 0;
   const filesInFlight = new Map(); let totalFiles = 0;
   const server = createServer(async (req, res) => {
+    if (webDirectory && authentication?.browserOrigin && !/^\/(?:v1|healthz)(?:[/?]|$)/.test(req.url)) {
+      try { if (await serveWebAsset(req, res, webDirectory)) return; }
+      catch { res.writeHead(503, { 'Cache-Control': 'no-store' }); res.end(); return; }
+    }
     res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const reply = (status, body) => { res.writeHead(status); res.end(JSON.stringify(body)); };
     if (req.url === '/healthz' && req.method === 'GET' && !req.headers.origin) return reply(200, { ok: true });
     const passwordChange = req.url === '/v1/password';
-    const signup = req.url === '/v1/signup';
+    const browserLogin = req.url === '/v1/browser/login' || req.url === '/v1/browser/signup';
+    const browserLogout = req.url === '/v1/browser/logout';
+    if (browserLogin || browserLogout) {
+      if (!authentication?.browserOrigin) return reply(404, { error: 'Browser sign-in is unavailable on this host' });
+      if (!sameBrowserOrigin(req, authentication.browserOrigin) || req.headers.authorization !== undefined) {
+        return reply(403, { error: 'Use the configured browser origin' });
+      }
+      if (req.method !== 'POST') return reply(405, { error: 'Method not allowed' });
+    }
+    if (browserLogout) {
+      authentication.logout(req);
+      res.setHeader('Set-Cookie', sessionCookie('', 0));
+      return reply(200, { ok: true });
+    }
+    const signup = req.url === '/v1/signup' || req.url === '/v1/browser/signup';
     const adminRoute = req.url?.startsWith('/v1/admin/');
-    if ((req.url === '/v1/login' || passwordChange || signup || adminRoute) && authentication) {
-      if (req.headers.origin) return reply(401, { error: 'Authentication required' });
+    if ((req.url === '/v1/login' || browserLogin || passwordChange || signup || adminRoute) && authentication) {
+      if (!browserLogin && !passwordChange && !adminRoute && req.headers.origin !== undefined) {
+        return reply(401, { error: 'Authentication required' });
+      }
       if ((passwordChange || adminRoute) && !authorized(req)) return reply(401, { error: 'Authentication required' });
       if (adminRoute && req.method === 'GET' && req.url === '/v1/admin/users') {
         try { return reply(200, authentication.listUsers?.(req) ?? { users: [], signupEnabled: false }); }
@@ -145,6 +169,12 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
             else if (match && !match[2] && req.method === 'DELETE') result = await authentication.deleteUser(req, match[1]);
             else return reply(404, { error: 'Not found' });
           } else result = await authentication.login(input, req.socket.remoteAddress, req.headers['x-codex-account-identity']);
+          if (browserLogin) {
+            // Switching accounts in one browser also disconnects its old live sockets.
+            authentication.logout(req);
+            res.setHeader('Set-Cookie', sessionCookie(result.token, result.expiresAt));
+            return reply(200, { username: result.username, user: result.user, expiresAt: result.expiresAt });
+          }
           reply(200, result);
         } catch (error) {
           const status = error.status ?? 503;
@@ -156,23 +186,28 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
       return;
     }
     if (!authorized(req)) return reply(401, { error: 'Authentication required' });
-    if (req.url === '/v1/logout' && authentication && req.method === 'POST') { authentication.logout(req); return reply(200, { ok: true }); }
+    if (req.url === '/v1/logout' && authentication && req.method === 'POST') {
+      authentication.logout(req);
+      if (!req.headers.authorization) res.setHeader('Set-Cookie', sessionCookie('', 0));
+      return reply(200, { ok: true });
+    }
     let context;
     const session = authentication?.authenticate(req);
     try { context = resolveRuntime ? await resolveRuntime(session) : defaults; }
     catch (error) { return reply(error.status ?? 503, { error: error.status ? error.message : 'Your private workspace is unavailable. Contact the administrator.' }); }
     if (!authorized(req)) return reply(401, { error: 'Authentication required' });
     const { broker, codexHome, backendPid, backendVersion, runtimeMode, liveProjects = () => [], uploadDirectory } = context;
-    if (['/v1/files', '/v1/chat-file'].includes(req.url) && req.method === 'POST') {
+    const downloadLink = req.method === 'GET' && req.url.startsWith('/v1/chat-file?');
+    if (downloadLink || (['/v1/files', '/v1/chat-file'].includes(req.url) && req.method === 'POST')) {
       if (runtimeMode !== 'standalone') { req.resume(); return reply(404, { error: 'Project files require the standalone server.' }); }
       const key = session?.userId ?? 'owner', count = filesInFlight.get(key) ?? 0;
       if (count >= 2 || totalFiles >= 8) { req.resume(); return reply(429, { error: 'Wait for current file operations to finish.' }); }
       filesInFlight.set(key, count + 1); totalFiles++;
       try {
-        const input = await receiveFileRequest(req);
+        const input = downloadLink ? Object.fromEntries(new URLSearchParams(req.url.slice(req.url.indexOf('?') + 1))) : await receiveFileRequest(req);
         if (!authorized(req)) return reply(401, { error: 'Authentication required' });
-        if (req.url === '/v1/chat-file') {
-          const file = await chatFile(context, input);
+        if (downloadLink || req.url === '/v1/chat-file') {
+          const file = await chatFile(context, input, downloadLink);
           if (!authorized(req)) return reply(401, { error: 'Authentication required' });
           res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.bytes.length,
             'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name), 'X-Content-Type-Options': 'nosniff' });
@@ -193,9 +228,6 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
       const release = () => { if (released) return; released = true; totalUploads--; const count = uploadsInFlight.get(key) - 1; if (count) uploadsInFlight.set(key, count); else uploadsInFlight.delete(key); };
       res.once('finish', release); res.once('close', release); req.once('error', release);
       return receiveUpload(req, res, uploadDirectory, reply);
-    }
-    if (req.url === '/v1/logout' && authentication && req.method === 'POST') {
-      authentication.logout(req); return reply(200, { ok: true });
     }
     if (req.method !== 'GET') return reply(405, { error: 'Method not allowed' });
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -229,6 +261,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     const broker = context.broker;
     const id = `phone:${++serial}`;
     const send = message => {
+      if (!authorized(req)) { peer.close(1008, 'Please sign in again'); return; }
       if (peer.bufferedAmount > 4 * 1024 * 1024) { peer.close(1013, 'Slow client: reconnect and refresh'); return; }
       if (peer.readyState === peer.OPEN) peer.send(JSON.stringify(message));
     };

@@ -115,6 +115,7 @@ export async function startStandalone({
   username = process.env.CODEX_LOGIN_USERNAME ?? userInfo().username,
   usersFile = join(dirname(accountFile), 'users.json'), tenantDirectory = join(dirname(accountFile), 'users'),
   port = Number(process.env.CODEX_BRIDGE_PORT ?? 8787), bindAddress = process.env.CODEX_BRIDGE_BIND ?? '127.0.0.1',
+  browserOrigin = process.env.CODEX_BROWSER_ORIGIN,
   cwd = homedir(), backendVersion, startupTimeoutMs = 30000, tenantOptions = {},
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Invalid bridge port');
@@ -127,7 +128,7 @@ export async function startStandalone({
     } catch { throw Error('Configured Codex binary is unavailable; check CODEX_REAL_CLI_PATH'); }
   }
   let pool, host;
-  const authentication = createUserAuthentication({ accountFile, initialLoginFile, username, usersFile,
+  const authentication = createUserAuthentication({ accountFile, initialLoginFile, username, usersFile, browserOrigin,
     onUserDisabled: id => { void pool?.stop(id); }, onUserDeleted: id => pool?.retire(id) });
   const runtime = await startRuntime({ backendPath, backendArgs, codexHome, cwd, backendVersion, startupTimeoutMs,
     onStopped: () => { host?.close(); void pool?.close(); } });

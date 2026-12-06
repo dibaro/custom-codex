@@ -20,3 +20,10 @@ work/
 *.key
 *.p12
 *.pfx
+
+# Flutter tool state and Android build products
+.dart_tool/
+.flutter-plugins-dependencies
+flutter_client/.idea/
+flutter_client/android/.gradle/
+*.iml

@@ -1,0 +1,1 @@
+Messages now use the full height of an open chat. A compact floating composer leaves room to read on desktop and Android, with space to scroll the last message above the controls.

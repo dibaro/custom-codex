@@ -1,0 +1,1 @@
+Chat stays where you are reading when you send a message or an answer streams in. Tap Latest message to jump to the bottom once.

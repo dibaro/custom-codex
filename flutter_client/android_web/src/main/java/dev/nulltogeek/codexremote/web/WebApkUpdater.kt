@@ -142,7 +142,7 @@ class WebApkUpdater @JvmOverloads constructor(
                         .setNegativeButton("Later") { _, _ -> later() }
                         .setPositiveButton("Download update") { _, _ -> download(raw, update) })
                 } else if (manual) {
-                    message("App updates", "Custom Codex $version is up to date.")
+                    message("App updates", "Codex $version is up to date.")
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -213,7 +213,7 @@ class WebApkUpdater @JvmOverloads constructor(
             return
         }
         show(AlertDialog.Builder(activity).setTitle("Update ready")
-            .setMessage("Install Custom Codex ${update.versionName}?")
+            .setMessage("Install Codex ${update.versionName}?")
             .setOnCancelListener { readyUpdate = null }
             .setNegativeButton("Later") { _, _ -> readyUpdate = null }
             .setPositiveButton("Install update") { _, _ ->
@@ -250,7 +250,7 @@ class WebApkUpdater @JvmOverloads constructor(
         activity.window.decorView.post {
             if (activity.isFinishing || activity.isDestroyed) return@post
             if (activity.packageManager.canRequestPackageInstalls()) install(raw)
-            else message("Installation permission needed", "Allow installs from Custom Codex to install this update.")
+            else message("Installation permission needed", "Allow installs from Codex to install this update.")
         }
     }
 

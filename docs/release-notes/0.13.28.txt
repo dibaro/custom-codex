@@ -1,0 +1,1 @@
+Codex has a high-contrast typing cursor and small green dots for live conversations in the sidebar and chat.

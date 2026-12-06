@@ -1,3 +1,4 @@
+import { LiveDot } from "./BrandMark";
 import React, { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, useWindowDimensions } from "react-native";
 import { Button, Label, Sheet, useColors } from "./ui";
@@ -54,7 +55,7 @@ function pageY(event) {
   return (touch.changedTouches?.[0] ?? touch).pageY;
 }
 
-export function SortableRows({ items, selected, title, activate, save, lockScroll }) {
+export function SortableRows({ items, selected, title, activate, save, lockScroll, showActivity = false }) {
   const c = useColors(), {fontScale} = useWindowDimensions();
   const height = Math.max(44, Math.ceil(22 * fontScale) + 16);
   const gesture = useRef(null), [drag, paint] = useState(null);
@@ -111,11 +112,12 @@ export function SortableRows({ items, selected, title, activate, save, lockScrol
     else if (i > from && i <= to) offset = -height;
     else if (i < from && i >= to) offset = height;
     const label = title(item);
+    const live = showActivity && item.running;
     return <View key={item.id}
       style={{height, flexDirection:"row", alignItems:"stretch", borderRadius:10,
         zIndex:held ? 2 : 0, transform:[{translateY:offset}],
         backgroundColor:held || selected === item.id ? c.surface : "transparent"}}>
-      <Pressable accessibilityRole="button" accessibilityLabel={label}
+      <Pressable accessibilityRole="button" accessibilityLabel={live ? label + ", live" : label}
         accessibilityState={{selected:item.id === selected}}
         accessibilityHint="Open, or hold and drag to reorder"
         onPress={() => activate(item)} onLongPress={e => begin(item.id, e)} delayLongPress={400}
@@ -131,8 +133,9 @@ export function SortableRows({ items, selected, title, activate, save, lockScrol
             }
           },
         })}
-        style={{flex:1, paddingStart:10, justifyContent:"center", ...(web && {userSelect:"none"})}}>
-        <Label numberOfLines={1} style={{fontWeight:selected === item.id ? "600" : "400"}}>{label}</Label>
+        style={{flex:1, paddingStart:10, flexDirection:"row", alignItems:"center", gap:7, ...(web && {userSelect:"none"})}}>
+        <Label numberOfLines={1} style={{flex:1, fontWeight:selected === item.id ? "600" : "400"}}>{label}</Label>
+        {live && <LiveDot />}
       </Pressable>
       <View accessible accessibilityRole="button" accessibilityLabel={'Reorder ' + label}
         accessibilityHint="Drag to reorder or tap for move options"

@@ -61,7 +61,7 @@ function Login({ s, act }) {
         {s.signingIn
           ? <LoadingMark size={48} label="Connecting" style={{ alignSelf: "flex-start" }} />
           : <BrandMark size={48} />}
-        <Label variant="title">Custom Codex</Label>
+        <Label variant="title">Codex</Label>
         <Label variant="heading">
           {signup ? "Create an account" : "Sign in"}
         </Label>
@@ -924,7 +924,7 @@ export default function App() {
                 justifyContent: "center",
               }}
             >
-              <LoadingMark size={56} label="Loading Custom Codex" />
+              <LoadingMark size={56} label="Loading Codex" />
             </View>
           ) : s.signedIn ? (
             <Workspace

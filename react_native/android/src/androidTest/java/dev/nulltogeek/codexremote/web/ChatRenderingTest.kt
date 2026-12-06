@@ -125,7 +125,7 @@ class ChatRenderingTest {
                         ...workspaceSnapshot.sidebarLayout,[params.key]:params.value}}));
                 };
                 receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,signedIn:true,accountId:"fixture",
-                    username:"Fixture",selected:null,recent:[{id:"a",title:"First chat"},{id:"b",title:"Second chat"}],
+                    username:"Fixture",selected:null,recent:[{id:"a",title:"First chat",running:true},{id:"b",title:"Second chat"}],
                     projects:[{id:"first",name:"First project"},{id:"second",name:"Second project"}]}));
                 return true;
             })()"""
@@ -202,8 +202,8 @@ class ChatRenderingTest {
             onView(withContentDescription("Second project")).perform(click())
             awaitValue("window.lastSidebarAction", "project/second")
             onView(withContentDescription("Open navigation")).perform(click())
-            awaitDescription("First chat")
-            onView(withContentDescription("First chat")).perform(click())
+            awaitDescription("First chat, live")
+            onView(withContentDescription("First chat, live")).perform(click())
             awaitValue("window.lastSidebarAction", "open/a")
         }
     }
@@ -251,6 +251,7 @@ class ChatRenderingTest {
                 if (!verified) SystemClock.sleep(80)
             }
             assertTrue("Expected a code block, found $visible", verified)
+            onView(withContentDescription("Live response")).check(matches(isDisplayed()))
             // Extend a visible reply through the real RN bridge and sample the native viewport.
             lateinit var timeline: ScrollView
             onView(withText(org.hamcrest.Matchers.containsString("const greeting"))).check { codeView, _ ->
@@ -575,6 +576,9 @@ class ChatRenderingTest {
             }
             scenario.onActivity { activity ->
                 val field = activity.currentFocus as EditText
+                assertTrue("The insertion caret should be visible", field.isCursorVisible)
+                val tint = field.textCursorDrawable?.colorFilter as? android.graphics.BlendModeColorFilter
+                assertEquals("The caret should contrast with the dark composer", Color.parseColor("#f0be55"), tint?.color)
                 field.setSelection(4, 5)
                 fun enter(modifiers: Int) {
                     val now = SystemClock.uptimeMillis()

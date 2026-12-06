@@ -1,4 +1,4 @@
-import BrandMark, { LoadingMark } from "./BrandMark";
+import BrandMark, { LiveDot, LoadingMark } from "./BrandMark";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, Pressable, ScrollView, Linking, Platform, useWindowDimensions } from "react-native";
 import { outputCitations } from "../../bridge/output-citations";
@@ -634,7 +634,7 @@ function CommandActivity({ entry, command }) {
           paddingHorizontal: 9, borderRadius: 10,
           backgroundColor: pressed || hovered ? c.surface : "transparent",
         })}>
-        {entry.commandRunning ? <LoadingMark size={17} label="Running command" /> :
+        {entry.commandRunning ? <LiveDot label="Running command" /> :
           <Label variant="mono" style={{ color: c.muted }}>›_</Label>}
         <Label variant="mono" numberOfLines={1} style={{ flex: 1, color: c.ink }}>{title}</Label>
         <Label variant="small" style={{ color: failed ? c.error : c.muted }}>{status}</Label>
@@ -677,7 +677,7 @@ export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
     >
       {isCommand ? <CommandActivity entry={e} command={command} /> :
       <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-        {reply && <BrandMark size={21} />}
+        {reply && (e.streaming ? <LiveDot label="Live response" style={{marginHorizontal:6}} /> : <BrandMark size={21} />)}
         <Label variant="small" style={{ color: user ? c.userInk : c.ink }}>
         {{
           userMessage: "You",

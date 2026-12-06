@@ -1,4 +1,4 @@
-import { LoadingMark } from "./BrandMark";
+import { LiveDot, LoadingMark } from "./BrandMark";
 import React, { useEffect, useRef, useState } from "react";
 import { FlatList, Platform, useWindowDimensions, View } from "react-native";
 import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
@@ -135,13 +135,14 @@ export default function Chat({ s, act, showPreview, request, report }) {
       </View>}
       <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"
         {...(Platform.OS === "web" ? {onKeyPress:webKeyPress, rows:1} : {
+          cursorColor:c.accent, selectionHandleColor:c.accent, caretHidden:false,
           submitBehavior:"submit", onSubmitEditing:event => submit(event.nativeEvent.text),
         })}
         label="Message Codex" placeholder="Work with Codex" placeholderTextColor={c.dark ? "#a5a5a5" : c.muted}
         value={draft} editable={!s.sending} onChangeText={write}
         style={{minHeight:49, maxHeight:125, paddingHorizontal:12, paddingVertical:10,
           fontSize:15, lineHeight:21, backgroundColor:"transparent", borderWidth:0,
-          ...(Platform.OS === "web" && {outlineStyle:"none", fieldSizing:"content"})}}/>
+          ...(Platform.OS === "web" && {outlineStyle:"none", fieldSizing:"content", caretColor:c.accent, cursor:"text"})}}/>
       {s.active && (draft.trim().length > 0 || s.attachments.length > 0) &&
         <Row style={{justifyContent:"flex-end", paddingHorizontal:8, gap:2}}>
           {s.canSteer && <Button quiet disabled={!canSubmit(draft)} onPress={() => chatAct("send", {text:draft, steer:true})}>Steer</Button>}
@@ -219,7 +220,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
                   {s.connected && s.active && !s.sending && !s.reading && !s.stopping &&
                     !s.uncertain && !s.chatError && !s.pending.length &&
                     !s.entries.some(e => e.type === "agentMessage" && e.streaming) && (
-                      <LoadingMark label="Waiting for Codex" style={{ alignSelf: "flex-start", marginVertical: 8 }} />
+                      <LiveDot pulse label="Waiting for Codex" style={{ alignSelf:"flex-start", marginStart:6, marginVertical:14 }} />
                     )}
                   {s.pending.map((r) => (
                     <Request

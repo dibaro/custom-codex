@@ -92,7 +92,7 @@ export default function Sidebar({ s, page, nav, search, update, open, close, tog
         <Row style={{ flex: 1, flexWrap: "nowrap", gap: 8 }}>
           <BrandMark size={28} />
           <Label variant="heading" style={{ flexShrink: 1 }}>
-            Custom Codex
+            Codex
           </Label>
         </Row>
         <Button quiet label="Close navigation" onPress={close}>
@@ -132,7 +132,7 @@ export default function Sidebar({ s, page, nav, search, update, open, close, tog
           expanded={s.sidebarExpanded?.recent !== false}
           onToggle={() => toggleSection("recent")}
         >
-          <SortableRows items={orderedItems(s.recent, s.sidebarLayout?.recent)}
+          <SortableRows showActivity items={orderedItems(s.recent, s.sidebarLayout?.recent)}
             selected={page === "Conversation" ? s.selected?.id : null} title={chat => chat.title}
             activate={open} save={ids => saveOrder("recent", ids)} lockScroll={lockScroll} />
         </SidebarSection>

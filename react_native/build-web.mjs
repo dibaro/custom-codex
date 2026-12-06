@@ -38,12 +38,12 @@ await writeFile(
   out + "/index.html",
   `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="light dark"><title>Custom Codex</title>
+<meta name="color-scheme" content="light dark"><title>Codex</title>
 <link rel="icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/codex-mark.png">
 <style>html,body,#root{height:100%;margin:0}html,body{overflow:clip;overscroll-behavior:none}#root{display:flex;flex-direction:column}*{box-sizing:border-box;overflow-anchor:none}
 #boot{margin:auto;width:56px;height:56px}
 @media(prefers-reduced-motion:no-preference){#boot{animation:boot-pulse 1.1s ease-in-out infinite}}
 @keyframes boot-pulse{50%{transform:scale(.88)}}
 </style></head>
-<body><div id="root"><img id="boot" src="/codex-mark.png" alt="Loading Custom Codex"></div><script src="/file_actions.js"></script><script src="/runtime.js"></script><script src="/session.js"></script><script src="/${main}"></script></body></html>`,
+<body><div id="root"><img id="boot" src="/codex-mark.png" alt="Loading Codex"></div><script src="/file_actions.js"></script><script src="/runtime.js"></script><script src="/session.js"></script><script src="/${main}"></script></body></html>`,
 );

@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useRef } from "react";
-import { Animated, Easing, Image, Platform } from "react-native";
+import { Animated, Easing, Image, Platform, View } from "react-native";
 import { Motion } from "./motion";
 
 const source = { uri: Platform.OS === "web" ? "/codex-mark.png" : "codex_mark" };
@@ -15,7 +15,7 @@ export default function BrandMark({ size }) {
   );
 }
 
-export function LoadingMark({ size = 28, label, style }) {
+function Pulse({ size, label, style, children }) {
   const { duration, reduced } = useContext(Motion);
   const phase = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -44,7 +44,19 @@ export function LoadingMark({ size = 28, label, style }) {
       style={[{ width: size, height: size, alignSelf: "center" }, style,
         !reduced && { transform: [{ scale }] }]}
     >
-      <BrandMark size={size} />
+      {children}
     </Animated.View>
   );
+}
+
+export function LoadingMark({ size = 28, label, style }) {
+  return <Pulse size={size} label={label} style={style}><BrandMark size={size} /></Pulse>;
+}
+
+export function LiveDot({ label, pulse = false, style }) {
+  const size = 9;
+  const dot = <View testID="live-dot" accessible={!!label && !pulse}
+    accessibilityLabel={pulse ? undefined : label}
+    style={[{width:size, height:size, flexShrink:0, borderRadius:size / 2, backgroundColor:"#249b55"}, !pulse && style]} />;
+  return pulse ? <Pulse size={size} label={label} style={style}>{dot}</Pulse> : dot;
 }

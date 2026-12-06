@@ -58,7 +58,7 @@ export default function BrowserUpdate() {
   return (
     <Sheet title="Update available" close={() => setAvailable(null)}>
       <Label>
-        Custom Codex {available} is available. Reload to use the new version.
+        Codex {available} is available. Reload to use the new version.
       </Label>
       <Button primary onPress={() => window.location.reload()}>
         Update now

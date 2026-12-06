@@ -1,7 +1,7 @@
 <resources>
-    <string name="connection_error">Couldn’t reach Custom Codex. Check your WireGuard connection and try again.</string>
+    <string name="connection_error">Couldn’t reach Codex. Check your WireGuard connection and try again.</string>
     <string name="retry">Try again</string>
-    <string name="update_webview">Update Android System WebView to use Custom Codex here, or open the workspace in a current browser.</string>
+    <string name="update_webview">Update Android System WebView to use Codex here, or open the workspace in a current browser.</string>
     <string name="open_browser">Open in browser</string>
     <string name="no_browser">Install a current browser or update Android System WebView.</string>
     <string name="picker_unavailable">No app is available to choose a file.</string>

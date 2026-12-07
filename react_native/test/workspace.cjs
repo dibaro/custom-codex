@@ -101,7 +101,7 @@ const assert = require("node:assert/strict");
             { id: "p", name: "Sample project", rootPaths: ["/tmp/p"] },
             { id: "another", name: "Another project", rootPaths: [] },
           ],
-          assignments: { a: "p" },
+          assignments: { a: "p", "off-catalogue": "another" },
         });
       if (p === "/v1/history") return response({ data: [
         thread, {...thread, id:"b", name:"Another conversation"},
@@ -274,16 +274,47 @@ const assert = require("node:assert/strict");
     const recent = button("Recent chats");
     const projectRow = button("Sample project");
     const recentRow = recent.locator("..").getByRole("button", {name: "Sample conversation", exact: true});
+    const runningProject = button("Sample project, Working");
+    const unreadProject = button("Sample project, New response");
+    const otherProject = button("Another project");
     await projectRow.waitFor();
     await recentRow.waitFor();
-    assert.equal(await recentRow.getByTestId("live-dot").count(), 0);
+    assert.equal(await projectRow.getByTestId("chat-working-indicator").count(), 0);
+    assert.equal(await recentRow.getByTestId("chat-working-indicator").count(), 0);
+    event("turn/started", {threadId:"off-catalogue", turn:{id:"off-catalogue-turn", status:"inProgress"}});
+    await button("Another project, Working").getByTestId("chat-working-indicator").waitFor();
+    await projectRow.waitFor();
+    event("turn/completed", {threadId:"off-catalogue", turn:{id:"off-catalogue-turn", status:"completed"}});
+    await otherProject.waitFor();
     event("turn/started", {threadId:"a", turn:{id:"sidebar-turn", status:"inProgress"}});
-    const liveRow = button("Sample conversation, live");
-    await liveRow.getByTestId("live-dot").waitFor();
-    assert.equal(await projectRow.getByTestId("live-dot").count(), 0);
+    const liveRow = recent.locator("..").getByRole("button", {name: "Sample conversation, Working", exact: true});
+    await liveRow.getByTestId("chat-working-indicator").waitFor();
+    assert.equal(await liveRow.getAttribute("aria-busy"), "true");
+    await runningProject.getByTestId("chat-working-indicator").waitFor();
+    assert.equal(await runningProject.getAttribute("aria-busy"), "true");
+    const unreadEntry = {...inboxItem, id:"a", serial:inboxItem.serial + 1};
+    event("bridge/inboxChanged", {item:unreadEntry, unread:inboxItem.unread + 1});
+    await page.waitForFunction(() => workspaceSnapshot.recent.find(chat => chat.id === "a")?.unread);
+    assert.equal(await liveRow.getByTestId("chat-unread-indicator").count(), 0);
+    assert.equal(await runningProject.getByTestId("chat-unread-indicator").count(), 0);
+    await runningProject.click();
+    const activeProjectChat = button("Sample conversation, Working");
+    await activeProjectChat.getByTestId("chat-working-indicator").waitFor();
+    await activeProjectChat.getByText("Working", {exact: true}).waitFor();
+    assert.equal(await activeProjectChat.getByTestId("chat-unread-indicator").count(), 0);
     event("turn/completed", {threadId:"a", turn:{id:"sidebar-turn", status:"completed"}});
+    const unreadProjectChat = button("Sample conversation, New response");
+    await unreadProjectChat.getByTestId("chat-unread-indicator").waitFor();
+    assert.equal(await unreadProjectChat.getByTestId("chat-working-indicator").count(), 0);
+    await button("Open navigation").click();
+    await unreadProject.getByTestId("chat-unread-indicator").waitFor();
+    assert.equal(await unreadProject.getByTestId("chat-working-indicator").count(), 0);
+    await recent.locator("..").getByRole("button", {name: "Sample conversation, New response", exact: true})
+      .getByTestId("chat-unread-indicator").waitFor();
+    event("bridge/inboxChanged", {removed:"a", unread:inboxItem.unread});
+    await projectRow.waitFor();
     await recentRow.waitFor();
-    assert.equal(await recentRow.getByTestId("live-dot").count(), 0);
+    assert.equal(await recentRow.getByTestId("chat-unread-indicator").count(), 0);
     assert.equal(await projects.getAttribute("aria-expanded"), "true");
     await projects.click();
     await projectRow.waitFor({state: "detached"});
@@ -953,6 +984,12 @@ const assert = require("node:assert/strict");
     await button("Settings").click();
     await page.evaluate(() => {
       window.playedTones = [];
+      window.completedResponses = [];
+      const notify = window.notifyWorkspaceCompletion;
+      window.notifyWorkspaceCompletion = raw => {
+        window.completedResponses.push(JSON.parse(raw));
+        return notify(raw);
+      };
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function(...args) {
         window.playedTones.push(this.buffer.duration);
@@ -986,14 +1023,21 @@ const assert = require("node:assert/strict");
     await page.waitForFunction(() => workspaceSnapshot.connected);
     complete("after-replay", "completed");
     await heard();
+    const responses = await page.evaluate(() => window.completedResponses);
+    assert.deepEqual(responses.map(item => item.turnId), ["done", "another", "after-replay"]);
+    assert(responses.every(item => item.threadId === "background-chat" && item.sound === "spark" && item.soundEnabled === true));
+    assert.equal(responses[0].origin, new URL(page.url()).origin);
+    assert.equal(responses[0].account, await page.evaluate(() => workspaceSnapshot.accountId ?? workspaceSnapshot.username));
     await page.getByRole("switch", {name:"Auto-scroll live replies"}).click();
     await page.waitForFunction(() => workspaceSnapshot.followLive === false);
     const soundSwitch = page.getByRole("switch", {name:"Sound when a response finishes"});
     await soundSwitch.click();
     await page.waitForFunction(() => workspaceSnapshot.soundEnabled === false);
     complete("muted", "completed");
+    await page.waitForFunction(() => window.completedResponses.at(-1)?.turnId === "muted");
     await button("Preview sound").click();
     await heard();
+    assert.equal(await page.evaluate(() => window.completedResponses.at(-1).soundEnabled), false);
     await button("Binance").click();
     await page.waitForFunction(() => workspaceSnapshot.theme === "binance");
     for (const speed of ["Slow","Normal","Fast","Very fast"]) {
@@ -1018,6 +1062,21 @@ const assert = require("node:assert/strict");
     await page.reload();
     await page.getByText("Update available", {exact: true}).waitFor();
     await button("Later").click();
+    await button("Open navigation").click();
+    await button("Settings").click();
+    const target = {id:"11111111-1111-4111-8111-111111111111", origin:new URL(page.url()).origin,
+      account:await page.evaluate(() => workspaceSnapshot.accountId ?? workspaceSnapshot.username)};
+    const previousSelection = await page.evaluate(() => workspaceSnapshot.selected?.id);
+    for (const changed of [{account:"different"}, {origin:"https://other.example"}, {id:"../../wrong"}]) {
+      const rejected = await page.evaluate(async params => {
+        try { await window.codexDispatch("openNotification", params); return false; } catch { return true; }
+      }, {...target,...changed});
+      assert.equal(rejected,true);
+      assert.equal(await page.evaluate(() => workspaceSnapshot.selected?.id),previousSelection);
+    }
+    await page.evaluate(params => window.codexDispatch("openNotification", params), target);
+    await page.waitForFunction(id => workspaceSnapshot.selected?.id === id && !workspaceSnapshot.reading, target.id);
+    await page.getByLabel("Message Codex", {exact:true}).waitFor();
     await button("Open navigation").click();
     await button("Settings").click();
     await button("Sign out").click();

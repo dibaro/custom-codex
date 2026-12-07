@@ -1,12 +1,15 @@
 package dev.nulltogeek.codexremote.web
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Bundle
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -41,6 +44,102 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private var serial = 0
     private val origin = configuredServerOrigin()
     private val engine = "$origin/mobile/session.html"
+    private val responseNotifications by lazy { ResponseNotifications(this, origin) }
+    private var notificationPermission: Promise? = null
+    private var notificationTarget: ResponseAlertTarget? = null
+    private var activityResumed = false
+    private var monitorSettings: Triple<String, String, Boolean>? = null
+    private var monitorSynced = false
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        captureNotificationTarget(intent)
+        if (notificationTarget == null && state != null) {
+            notificationTarget = ResponseNotifications.targetFrom(Intent()
+                .setAction(ResponseNotifications.ACTION_OPEN).putExtras(state), origin)
+        }
+    }
+
+    override fun onSaveInstanceState(state: Bundle) {
+        notificationTarget?.let { target ->
+            state.putString(ResponseNotifications.EXTRA_THREAD, target.threadId)
+            state.putString(ResponseNotifications.EXTRA_ORIGIN, target.origin)
+            state.putString(ResponseNotifications.EXTRA_ACCOUNT, target.account)
+        }
+        super.onSaveInstanceState(state)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationTarget(intent)
+        openNotificationTarget()
+    }
+
+    private fun captureNotificationTarget(intent: Intent?) {
+        notificationTarget = ResponseNotifications.targetFrom(intent, origin)
+        if (intent?.action == ResponseNotifications.ACTION_OPEN) {
+            intent.removeExtra(ResponseNotifications.EXTRA_THREAD)
+            intent.removeExtra(ResponseNotifications.EXTRA_ORIGIN)
+            intent.removeExtra(ResponseNotifications.EXTRA_ACCOUNT)
+            intent.action = null
+        }
+    }
+
+    private fun notificationState(): JSONObject? = latest?.let { JSONObject(it) }
+
+    private fun notificationStatus(): JSONObject {
+        val state = notificationState()
+        return responseNotifications.status(state?.optString("responseSound", "chime") ?: "chime",
+            state?.optBoolean("soundEnabled", true) ?: true)
+    }
+
+    private fun syncResponseMonitor(state: JSONObject? = notificationState(), retry: Boolean = false) {
+        if (state == null || state.optBoolean("starting")) return
+        val scope = ResponseNotifications.stateScope(state)
+        val sound = state.optString("responseSound", "chime")
+        val soundEnabled = state.optBoolean("soundEnabled", true)
+        val settings = if (scope?.first == origin && responseNotifications.requested)
+            Triple(scope.second, sound, soundEnabled) else null
+        if (!retry && monitorSynced && settings == monitorSettings) return
+        if (settings == null || !responseNotifications.canMonitor(sound, soundEnabled)) {
+            if (!monitorSynced || retry || monitorSettings != null) ResponseMonitorService.stop(this)
+            monitorSynced = true
+            monitorSettings = null
+            return
+        }
+        // A foreground service must be started while the Activity is visible.
+        if (activityResumed && (retry || settings != monitorSettings)) {
+            monitorSynced = true
+            monitorSettings = settings
+            ResponseMonitorService.start(this, settings.first, sound, soundEnabled)
+        }
+    }
+
+    private fun publishNotificationStatus() {
+        if (::manager.isInitialized) manager.currentReactContext
+            ?.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+            ?.emit("responseNotificationStatus", notificationStatus().toString())
+    }
+
+    private fun openNotificationTarget() {
+        val target = notificationTarget ?: return
+        val state = notificationState() ?: return
+        val active = port ?: return
+        if (!state.optBoolean("connected") || web.url != engine) return
+        val scope = ResponseNotifications.stateScope(state) ?: return
+        if (!ResponseAlertPolicy.matches(target, scope.first, scope.second)) {
+            notificationTarget = null
+            Toast.makeText(this, "This notification belongs to a different account.", Toast.LENGTH_LONG).show()
+            return
+        }
+        notificationTarget = null
+        send(active, "openNotification", JSONObject().put("id", target.threadId)
+            .put("origin", target.origin).put("account", target.account).put("_account", target.account)) { reply ->
+            if (reply.has("error") && !isDestroyed) Toast.makeText(this,
+                "Could not open this conversation. Select it from your chats.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun startWorkspace() {
         manager = ReactInstanceManager.builder().setApplication(application)
@@ -120,12 +219,21 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         channel[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
                 val data = JSONObject(message.data ?: return)
-                if (data.has("sound")) {
+                if (data.has("completion")) {
+                    val completion = data.optJSONObject("completion") ?: return
+                    if (responseNotifications.complete(completion, notificationState()) == ResponseAlertRoute.SOUND) {
+                        playNotificationSound(completion.optString("sound").takeIf { it in ResponseAlertPolicy.sounds } ?: "chime")
+                    }
+                } else if (data.has("sound")) {
                     playNotificationSound(data.getString("sound"))
                 } else if (data.has("state")) {
                     latest = data.getString("state")
+                    val state = JSONObject(latest!!)
+                    responseNotifications.updateState(state)
+                    syncResponseMonitor(state)
                     manager.currentReactContext?.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                         ?.emit("workspaceState", latest)
+                    openNotificationTarget()
                 } else {
                     pending.remove(data.optInt("id"))?.invoke(data)
                 }
@@ -172,6 +280,36 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     fun dispatch(op: String, args: String, promise: Promise) {
         if (op == "snapshot") { promise.resolve(latest); return }
         if (op == "checkUpdate") { updater.check(true); promise.resolve(null); return }
+        if (op == "responseNotificationStatus") { promise.resolve(notificationStatus().toString()); return }
+        if (op == "setResponseNotifications") {
+            if (notificationPermission != null) { promise.reject("permission", "Wait for the Android permission dialog."); return }
+            val enabled = JSONObject(args).optBoolean("enabled")
+            responseNotifications.request(enabled)
+            if (enabled && responseNotifications.canPrompt()) {
+                notificationPermission = promise
+                responseNotifications.permissionRequested()
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), RESPONSE_PERMISSION)
+            } else {
+                syncResponseMonitor()
+                promise.resolve(notificationStatus().toString())
+                publishNotificationStatus()
+            }
+            return
+        }
+        if (op == "responseNotificationSettings") {
+            val state = notificationState()
+            try {
+                responseNotifications.openSettings(state?.optString("responseSound", "chime") ?: "chime",
+                    state?.optBoolean("soundEnabled", true) ?: true)
+                promise.resolve(null)
+            } catch (_: RuntimeException) { promise.reject("notifications", "Open Codex notification settings from Android Settings.") }
+            return
+        }
+        if (op == "previewResponseNotification") {
+            if (responseNotifications.preview(notificationState())) promise.resolve(notificationStatus().toString())
+            else promise.reject("notifications", "Enable response pop-ups and allow notifications in Android settings first.")
+            return
+        }
         val active = port
         if (active == null || web.url != engine) { promise.reject("closed", "Reconnect to the workspace."); return }
         val params = JSONObject(args)
@@ -259,12 +397,35 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         return id
     }
 
-    override fun onResume() { super.onResume(); manager.onHostResume(this, this) }
-    override fun onPause() { manager.onHostPause(this); super.onPause() }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == RESPONSE_PERMISSION) {
+            syncResponseMonitor(retry = true)
+            notificationPermission?.resolve(notificationStatus().toString())
+            notificationPermission = null
+            publishNotificationStatus()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        manager.onHostResume(this, this)
+        syncResponseMonitor(retry = true)
+        publishNotificationStatus()
+        openNotificationTarget()
+    }
+    override fun onPause() {
+        activityResumed = false
+        manager.onHostPause(this)
+        super.onPause()
+    }
     @Deprecated("Android back callback")
     override fun onBackPressed() { manager.onBackPressed() }
     override fun invokeDefaultOnBackPressed() { super.onBackPressed() }
     override fun onDestroy() {
+        notificationPermission?.reject("closed", "The workspace was closed.")
+        notificationPermission = null
         soundPlayer?.release()
         soundPlayer = null
         port?.close()
@@ -277,4 +438,6 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         manager.destroy()
         super.onDestroy()
     }
+
+    companion object { private const val RESPONSE_PERMISSION = 5104 }
 }

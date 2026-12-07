@@ -55,7 +55,7 @@ Both Android Web and React Native modules accept:
 
 The default remains `https://codex.geeksun.ir`. The value must be a canonical HTTPS origin with no credentials, path, query or fragment. Navigation, session URL, explicit WebSocket CSP, APK updates and download links use the selected origin. TLS checks remain enabled. Use the same signing key to upgrade an existing installation, and increment `versionCode` before publishing a new APK. No private origin or signing key belongs in the repository.
 
-The React Native client still has the existing inbox/completion sounds; this PR does not add a background Android notification service. Test actual device background behavior separately before promising system notifications.
+The React Native client supports opt-in [Android response pop-ups](android-response-popups.md) through its existing live session. When Android keeps its opt-in foreground monitor active, alerts can arrive in the background.
 
 ## Validation
 
@@ -69,3 +69,9 @@ dart --packages=flutter_client/.dart_tool/package_config.json flutter_client/tes
 ```
 
 `CODEX_WEB_BUILD_DIRECTORY` builds browser assets into a separate candidate directory; `WORKSPACE_TEST_WEB_DIR` points the browser fixture at that directory. Native smoke tests should use a dedicated disposable Desktop chat and unique prompts, checking one durable input bubble, the new response, working state and reload. Do not run message tests in someone else's working conversation. Android release checks should include unit tests, lint, package signing and ZIP alignment, with actual phone installation acceptance reported separately.
+
+Each chat displays its saved Desktop model and reasoning effort. Set
+`CODEX_DESKTOP_DEFAULT_MODEL` and `CODEX_DESKTOP_DEFAULT_EFFORT` to configure
+a fallback when Desktop has no saved model. While a chat is active, Send
+delivers a follow-up through Desktop and Queue waits for the current response.
+The companion supports archiving and restoring saved local chats.

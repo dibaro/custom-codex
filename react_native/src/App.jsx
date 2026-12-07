@@ -32,11 +32,13 @@ import {
 import { Entrance, Motion, speeds, useReducedMotion } from "./motion";
 import BrowserUpdate from "./BrowserUpdate";
 import Sidebar from "./Sidebar";
+import SidebarChatStatus, { chatStatusLabel } from "./SidebarChatStatus";
 import { SidebarSizer } from "./SidebarGestures";
 import Chat from "./Chat";
 import { accessChoices, Choice } from "./ComposerPopover";
 import Files from "./Files";
 import ApkDownload from "./ApkDownload";
+import ResponseNotificationSettings from "./ResponseNotificationSettings";
 
 function ChatDefaults({ s, act }) {
   const [field, setField] = useState(null);
@@ -162,6 +164,14 @@ function Workspace({ s, request, act, report }) {
       G("Conversation");
     }
   }, [s.selected?.id]);
+  const openedNotification = useRef(s.notificationOpenVersion || 0);
+  useEffect(() => {
+    if ((s.notificationOpenVersion || 0) !== openedNotification.current) {
+      openedNotification.current = s.notificationOpenVersion || 0;
+      restore.current = false;
+      M(null); D(false); G("Conversation");
+    }
+  }, [s.notificationOpenVersion]);
   useEffect(() => () => clearTimeout(timer.current), []);
   function cancelSearch() {
     clearTimeout(timer.current);
@@ -453,6 +463,7 @@ function Workspace({ s, request, act, report }) {
             </Card>
             <Card>
               <Label variant="heading">Notifications</Label>
+              <ResponseNotificationSettings sound={s.responseSound} soundEnabled={s.soundEnabled} />
               <Row style={{ justifyContent:"space-between" }}>
                 <Label>Sound when a response finishes</Label>
                 <Switch accessibilityLabel="Sound when a response finishes" value={s.soundEnabled !== false}
@@ -541,8 +552,9 @@ function Workspace({ s, request, act, report }) {
               <Label variant="error">{s.catalogueError}</Label>
             )}
             {s.listing && <LoadingMark label="Loading chats" />}
-            {s.chats.map((chat) => (
-              <Card
+            {s.chats.map((chat) => {
+              const status = chatStatusLabel(chat);
+              return <Card
                 key={chat.id}
                 style={{
                   flexDirection: "row",
@@ -552,21 +564,21 @@ function Workspace({ s, request, act, report }) {
               >
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={status ? `${chat.title}, ${status}` : chat.title}
+                  accessibilityState={{ busy: !!chat.running }}
+                  aria-busy={chat.running ? true : undefined}
                   onPress={() => open(chat)}
-                  style={{ flex: 1, padding: 6 }}
+                  style={{ flex: 1, padding: 6, flexDirection: "row", alignItems: "center", gap: 8 }}
                 >
-                  <Label numberOfLines={2}>{chat.title}</Label>
-                  {(chat.pinned || chat.running || chat.pending) && (
-                    <Label variant="small">
-                      {[
-                        chat.pinned && "Pinned",
-                        chat.running && "Running",
-                        chat.pending && "Input requested",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </Label>
-                  )}
+                  <View style={{ flex: 1 }}>
+                    <Label numberOfLines={2}>{chat.title}</Label>
+                    {(chat.running || chat.pinned || chat.pending) && (
+                      <Label variant="small">
+                        {[chat.running && "Working", chat.pinned && "Pinned", chat.pending && "Input requested"].filter(Boolean).join(" · ")}
+                      </Label>
+                    )}
+                  </View>
+                  <SidebarChatStatus chat={chat} />
                 </Pressable>
                 <Button
                   quiet
@@ -575,8 +587,8 @@ function Workspace({ s, request, act, report }) {
                 >
                   •••
                 </Button>
-              </Card>
-            ))}
+              </Card>;
+            })}
             {!s.listing && !s.chats.length && (
               <Label variant="muted">No matching chats</Label>
             )}

@@ -23,6 +23,7 @@ class ChatController extends ChangeNotifier {
   int _replayThrough = 0;
   final _notifiedTurns = <(String, String)>{};
   void Function()? onResponseCompleted;
+  void Function(Json completion)? onResponseReady;
   List<Json> inbox = [];
   int inboxUnread = 0;
   int? inboxNext;
@@ -113,6 +114,14 @@ class ChatController extends ChangeNotifier {
   final _runningTurns = <String, String>{};
   Set<String>? _activityEventsDuringSync;
 
+  Iterable<String> get runningChatIds sync* {
+    if (!connected) return;
+    yield* _runningTurns.keys;
+    if (threadId.isNotEmpty && active && !_runningTurns.containsKey(threadId)) {
+      yield threadId;
+    }
+  }
+
   bool isChatRunning(Json chat) {
     final id = str(chat['id']);
     return connected &&
@@ -120,10 +129,27 @@ class ChatController extends ChangeNotifier {
         (_runningTurns.containsKey(id) || (id == threadId && active));
   }
 
-  bool get canSend => _canSubmit && !active && pending.isEmpty;
+  bool get desktopDirectFollowups => capabilities['desktopDirectFollowups'] == true;
+  bool get canSend => _canSubmit && (!active || desktopDirectFollowups) && pending.isEmpty;
+  bool get canStop => !desktopDirectFollowups;
+  String get effectiveModel => model.isNotEmpty
+      ? model
+      : str(selected?['model'] ?? capabilities['desktopDefaultModel']);
+  String get effectiveEffort {
+    if (effort.isNotEmpty) return effort;
+    if (model.isNotEmpty && model != selected?['model']) return defaultEffort;
+    final inherited = str(selected?['reasoningEffort']);
+    if (inherited.isNotEmpty) return inherited;
+    if (effectiveModel == capabilities['desktopDefaultModel'] &&
+        str(selected?['model']).isEmpty) {
+      final fallback = str(capabilities['desktopDefaultEffort']);
+      if (fallback.isNotEmpty) return fallback;
+    }
+    return defaultEffort;
+  }
   bool get canQueue => _canSubmit && active && threadId.isNotEmpty;
   bool get canSteer =>
-      canQueue && timeline.active.isNotEmpty && pending.isEmpty;
+      !desktopDirectFollowups && canQueue && timeline.active.isNotEmpty && pending.isEmpty;
   List<QueuedMessage> get queuedMessages =>
       _queue.where((message) => message.thread == threadId).toList();
   bool hasAnsweredAsyncQuestion(Entry item) =>
@@ -198,7 +224,7 @@ class ChatController extends ChangeNotifier {
       : entry['id'] == id || entry['model'] == id).firstOrNull;
 
   Json? get _effortModel {
-    final id = model.isEmpty ? str(selected?['model']) : model;
+    final id = effectiveModel;
     return selected != null && id.isEmpty ? null : _findModel(id);
   }
 
@@ -664,6 +690,17 @@ class ChatController extends ChangeNotifier {
       }
       return;
     }
+    if (method == 'bridge/desktopReadState') {
+      final id = str(params['threadId']), unread = params['isUnread'];
+      if (id.isEmpty || unread is! bool) return;
+      Json update(Json row) => row['id'] == id ? {...row, 'isUnread': unread} : row;
+      chats = chats.map(update).toList();
+      recentChats = recentChats.map(update).toList();
+      final current = selected;
+      if (current != null) selected = update(current);
+      _change();
+      return;
+    }
     if (method == 'bridge/requestPending') {
       final requestId = str(params['requestId']);
       if (requestId.isNotEmpty) {
@@ -679,12 +716,19 @@ class ChatController extends ChangeNotifier {
     }
     final id = str(params['threadId']);
     if (method == 'turn/completed' && connected && sequence > _replayThrough &&
-        id.isNotEmpty && onResponseCompleted != null) {
+        id.isNotEmpty && (onResponseCompleted != null || onResponseReady != null)) {
       final turn = object(params['turn']);
       final turnId = str(turn['id']);
       if (turn['status'] == 'completed' && turnId.isNotEmpty && _notifiedTurns.add((id, turnId))) {
         if (_notifiedTurns.length > 256) _notifiedTurns.remove(_notifiedTurns.first);
-        onResponseCompleted!();
+        final chat = [if (selected != null) selected!, ...chats, ...recentChats]
+            .where((row) => row['id'] == id).firstOrNull;
+        // A notification surface must never prevent history/queue updates.
+        try { onResponseReady?.call({
+          'threadId': id, 'turnId': turnId,
+          'title': chat == null ? 'Codex response' : threadTitle(chat),
+        }); } catch (_) {}
+        try { onResponseCompleted?.call(); } catch (_) {}
       }
     }
     final activityChanged =
@@ -1098,6 +1142,10 @@ class ChatController extends ChangeNotifier {
       }
       if (_selection != selection || _session != session) return;
       selected = {...chat, ...thread};
+      if (capabilities['desktopReadState'] == true && !preserveComposer &&
+          (selected?['isUnread'] == true || inbox.any((row) => row['id'] == id && row['unread'] == 1))) {
+        unawaited(call('thread/readState', {'threadId': id}).catchError((Object _) => <String, dynamic>{}));
+      }
       if (turns != null) {
         final next = Timeline()
           ..older = older.isEmpty ? null : older
@@ -1223,8 +1271,9 @@ class ChatController extends ChangeNotifier {
   Future<Json?> _readyThread(
     String id,
     Json options,
-    bool Function() current,
-  ) async {
+    bool Function() current, {
+    bool allowBusy = false,
+  }) async {
     var result = await call('thread/read', {
       'threadId': id,
       'includeTurns': false,
@@ -1234,7 +1283,7 @@ class ChatController extends ChangeNotifier {
     if (thread['archived'] == true)
       throw const BridgeException('Restore this chat before sending.');
     final status = str(object(thread['status'])['type']);
-    if (status == 'active') return null;
+    if (status == 'active') return allowBusy ? result : null;
     if (status != 'idle') {
       result = await call('thread/resume', {
         'threadId': id,
@@ -1601,9 +1650,9 @@ class ChatController extends ChangeNotifier {
             _saveDraft(scope, savedDraftKey, '');
           }
         } else {
-          final ready = await _readyThread(id, options, current);
+          final ready = await _readyThread(id, options, current, allowBusy: desktopDirectFollowups);
           if (!current()) return;
-          if (ready == null || active || pending.isNotEmpty) {
+          if (ready == null || (active && !desktopDirectFollowups) || pending.isNotEmpty) {
             throw const BridgeException(
               'Codex is busy in this chat. Queue the message or steer the active turn.',
             );
@@ -1616,7 +1665,7 @@ class ChatController extends ChangeNotifier {
           id,
           input,
           options,
-          effectiveModel,
+          desktopDirectFollowups ? chosenModel : effectiveModel,
           chosenEffort,
           local,
         );
@@ -1876,7 +1925,7 @@ class ChatController extends ChangeNotifier {
             id,
             candidate.input,
             candidate.options,
-            _resolvedModel(candidate.model, ready),
+            desktopDirectFollowups ? candidate.model : _resolvedModel(candidate.model, ready),
             candidate.effort,
             local,
           );

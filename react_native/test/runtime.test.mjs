@@ -37,3 +37,56 @@ test('foreground recovery reconnects only a visible signed-in disconnected sessi
   await window.resumeWorkspace();
   assert.equal(calls.length, 2);
 });
+
+test('Android completion is queued for native handshake once, without a duplicate sound command', () => {
+  const events = {}, sent = [], sounds = [];
+  const window = { addEventListener(name, fn) { events[name] = fn; },
+    dispatchEvent(event) { if (event.type === 'workspace-sound') sounds.push(event.detail); } };
+  const document = { addEventListener() {} };
+  vm.runInNewContext(readFileSync(new URL('../engine/runtime.js', import.meta.url), 'utf8'), {
+    window, document, location: { pathname: '/mobile/session.html' },
+    CustomEvent: class { constructor(type, data) { this.type = type; this.detail = data.detail; } },
+  });
+  const scope = { signedIn: true, serverOrigin: 'https://work.example', accountId: 'owner' };
+  window.receiveWorkspaceState(JSON.stringify(scope));
+  const completion = { origin: scope.serverOrigin, account: 'owner', threadId: 'thread', turnId: 'turn', sound: 'spark', soundEnabled: true, nativeAndroid: true };
+  window.notifyWorkspaceCompletion(JSON.stringify(completion));
+  assert.deepEqual(sounds, []);
+  window.workspaceHandshake = 'one-time';
+  events.message({ data: 'one-time', ports: [{ postMessage: value => sent.push(JSON.parse(value)) }] });
+  assert.equal(sent.filter(item => item.completion).length, 1);
+  assert.equal(sent.filter(item => item.sound).length, 0);
+  assert.equal(sent[0].state != null, true);
+  assert.deepEqual(sent[1].completion, completion);
+  assert.deepEqual(sounds, []);
+});
+
+test('browser retains selected completion sound while stale-account or signed-out notifications are dropped', () => {
+  const events = {}, sounds = [];
+  const window = { addEventListener(name, fn) { events[name] = fn; },
+    dispatchEvent(event) { if (event.type === 'workspace-sound') sounds.push(event.detail); } };
+  vm.runInNewContext(readFileSync(new URL('../engine/runtime.js', import.meta.url), 'utf8'), {
+    window, document: { addEventListener() {} }, CustomEvent: class { constructor(type, data) { this.type = type; this.detail = data.detail; } },
+  });
+  window.receiveWorkspaceState(JSON.stringify({ signedIn: true, serverOrigin: 'https://work.example', accountId: 'owner' }));
+  const complete = changes => window.notifyWorkspaceCompletion(JSON.stringify({origin:'https://work.example',account:'owner',sound:'bell',soundEnabled:true,...changes}));
+  complete({ account: 'other' }); complete({ origin: 'https://other.example' }); complete({ soundEnabled: false });
+  assert.deepEqual(sounds, []);
+  complete({}); assert.deepEqual(sounds, ['bell']);
+  window.receiveWorkspaceState(JSON.stringify({ signedIn: false }));
+  complete({}); assert.deepEqual(sounds, ['bell']);
+});
+
+test('a pending native completion cannot cross a logout or account switch', () => {
+  const events = {}, sent = [];
+  const window = { addEventListener(name, fn) { events[name] = fn; }, dispatchEvent() {} };
+  vm.runInNewContext(readFileSync(new URL('../engine/runtime.js', import.meta.url), 'utf8'), {
+    window, document: { addEventListener() {} }, location: { pathname: '/mobile/session.html' }, CustomEvent: class {},
+  });
+  window.receiveWorkspaceState(JSON.stringify({signedIn:true,serverOrigin:'https://work.example',accountId:'first'}));
+  window.notifyWorkspaceCompletion(JSON.stringify({nativeAndroid:true,origin:'https://work.example',account:'first',sound:'bell',soundEnabled:true}));
+  window.receiveWorkspaceState(JSON.stringify({signedIn:true,serverOrigin:'https://work.example',accountId:'second'}));
+  window.workspaceHandshake = 'fresh';
+  events.message({data:'fresh',ports:[{postMessage:value=>sent.push(JSON.parse(value))}]});
+  assert.equal(sent.filter(item=>item.completion).length,0);
+});

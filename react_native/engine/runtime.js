@@ -1,8 +1,13 @@
 // Runs at the production origin in a browser or the APK's bundled session document.
 let workspaceSnapshot = null;
 let nativePort = null;
+let pendingCompletions = [];
+const completionBelongsToSession = item => workspaceSnapshot?.signedIn &&
+  item.origin === workspaceSnapshot.serverOrigin &&
+  item.account === (workspaceSnapshot.accountId ?? workspaceSnapshot.username);
 window.receiveWorkspaceState = (raw) => {
   workspaceSnapshot = JSON.parse(raw);
+  pendingCompletions = pendingCompletions.filter(completionBelongsToSession);
   if (nativePort) nativePort.postMessage(JSON.stringify({ state: raw }));
   window.dispatchEvent(
     new CustomEvent("workspace-state", { detail: workspaceSnapshot }),
@@ -12,6 +17,19 @@ window.receiveWorkspaceState = (raw) => {
 window.playWorkspaceSound = (name) => {
   if (nativePort) nativePort.postMessage(JSON.stringify({ sound: name }));
   else window.dispatchEvent(new CustomEvent("workspace-sound", {detail: name}));
+};
+
+// Native owns both the visible alert and its audio. Browser completion sounds
+// retain the existing behavior; Android never receives a second sound command.
+window.notifyWorkspaceCompletion = (raw) => {
+  let completion;
+  try { completion = JSON.parse(raw); } catch { return; }
+  if (!completionBelongsToSession(completion)) return;
+  if (nativePort) nativePort.postMessage(JSON.stringify({ completion }));
+  else if (completion.nativeAndroid) {
+    pendingCompletions.push(completion);
+    if (pendingCompletions.length > 8) pendingCompletions.shift();
+  } else if (completion.soundEnabled) window.playWorkspaceSound(completion.sound);
 };
 
 function checkSelection(params) {
@@ -202,6 +220,9 @@ window.addEventListener("message", (event) => {
     nativePort.postMessage(
       JSON.stringify({ state: JSON.stringify(workspaceSnapshot) }),
     );
+  for (const completion of pendingCompletions.filter(completionBelongsToSession))
+    nativePort.postMessage(JSON.stringify({ completion }));
+  pendingCompletions = [];
 });
 
 // A suspended mobile tab may miss the retry timer. Re-open only the connection;

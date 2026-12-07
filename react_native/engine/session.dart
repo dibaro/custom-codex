@@ -13,6 +13,8 @@ import 'package:uuid/uuid.dart';
 
 @JS('playWorkspaceSound')
 external void playWorkspaceSound(JSString name);
+@JS('notifyWorkspaceCompletion')
+external void notifyWorkspaceCompletion(JSString json);
 @JS('receiveWorkspaceState')
 external void publish(JSString json);
 @JS('workspaceCommand')
@@ -25,6 +27,7 @@ const soundChoices = ['chime', 'bell', 'ripple', 'marimba', 'spark'];
 String responseSound = 'chime';
 bool soundEnabled = true;
 bool followLive = true;
+int notificationOpenVersion = 0;
 String theme = 'binance';
 String motion = 'fast';
 const sidebarSections = ['projects', 'recent'];
@@ -70,9 +73,41 @@ Json summary(Json chat) => {
   'archived': chat['archived'] == true,
   'pinned': session.isPinned(chat),
   'running': session.isChatRunning(chat),
+  'unread': chat['isUnread'] == true ||
+      session.inbox.any((item) => item['id'] == chat['id'] && item['unread'] == 1),
   'pending': session.hasPending(str(chat['id'])),
   'projectId': projectFor(chat, session.projects, session.assignments),
 };
+
+List<Json> projectsWithActivity(ChatController s) {
+  if (s.projects.isEmpty) return s.projects;
+  final chatsById = {
+    for (final chat in s.recentChats) str(chat['id']): chat,
+    for (final chat in s.chats) str(chat['id']): chat,
+    if (s.selected != null) s.threadId: s.selected!,
+  };
+  String? projectForId(String id) {
+    final chat = chatsById[id] ?? {'id': id};
+    if (id.isEmpty || chat['archived'] == true) return null;
+    return projectFor(chat, s.projects, s.assignments);
+  }
+
+  final runningProjects = s.runningChatIds.map(projectForId).nonNulls.toSet();
+  final unreadProjects = {
+    for (final entry in chatsById.entries)
+      if (entry.value['isUnread'] == true) projectForId(entry.key),
+    for (final item in s.inbox)
+      if (item['unread'] == 1) projectForId(str(item['id'])),
+  };
+  return [
+    for (final project in s.projects)
+      {
+        ...project,
+        'running': runningProjects.contains(project['id']),
+        'unread': unreadProjects.contains(project['id']),
+      },
+  ];
+}
 
 void emit() {
   if (localDraftEdit) return;
@@ -116,9 +151,10 @@ void emit() {
       'soundChoices': soundChoices,
       'responseSound': responseSound,
       'soundEnabled': soundEnabled,
+      'notificationOpenVersion': notificationOpenVersion,
       'sidebarExpanded': sidebarExpanded,
       'sidebarLayout': sidebarLayout,
-      'projects': s.projects,
+      'projects': projectsWithActivity(s),
       'projectId': s.projectId,
       'chats': s.visibleChats.map(summary).toList(),
       'inbox': s.inbox,
@@ -147,6 +183,8 @@ void emit() {
       'canSend': s.canSend,
       'canQueue': s.canQueue,
       'canSteer': s.canSteer,
+      'canStop': s.canStop,
+      'desktopDirectFollowups': s.desktopDirectFollowups,
       'activeTurn': s.timeline.active,
       'canModel': s.canChangeModelOptions,
       'canMode': s.canChangeModeOrAccess,
@@ -155,9 +193,9 @@ void emit() {
       'accessModes': s.accessModes,
       'chatDefaults': {'model':s.preferredModel, 'effort':s.preferredEffort, 'access':s.preferredAccess},
       'defaultEffortLevels': s.preferredLevels,
-      'model': s.model,
+      'model': s.desktopDirectFollowups ? s.effectiveModel : s.model,
       'models': s.models,
-      'effort': s.effort,
+      'effort': s.desktopDirectFollowups ? s.effectiveEffort : s.effort,
       'efforts': s.efforts,
       'defaultEffort': s.defaultEffort,
       'capabilities': s.capabilities,
@@ -354,6 +392,16 @@ Future<Object?> execute(String operation, Json p) async {
       if (serial != null && s.signedIn && identical(s.bridge, api) && s.threadId == id && s.chatError == null && !s.reading) {
         await s.call('bridge/readInbox', {'threadId':id, 'serial':serial});
       }
+    case 'openNotification':
+      final id = str(p['id']);
+      if (!s.signedIn || !s.connected || p['origin'] != s.bridge.origin ||
+          p['account'] != (s.user?['id'] ?? s.username) ||
+          !RegExp(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$', caseSensitive: false).hasMatch(id)) {
+        throw StateError('Reconnect to the matching account to open this notification.');
+      }
+      notificationOpenVersion++;
+      emit();
+      await s.openChat({'id': id});
     case 'pin':
       final c = chat();
       await s.setPinned(c, !s.isPinned(c));
@@ -388,7 +436,7 @@ Future<Object?> execute(String operation, Json p) async {
       );
     case 'send':
       s.updateDraft(p['text']);
-      if (s.canQueue && p['steer'] != true) {
+      if (s.canQueue && p['steer'] != true && (p['queue'] == true || !s.desktopDirectFollowups)) {
         await s.queueDraft();
       } else {
         await s.send(steer: p['steer'] == true);
@@ -557,8 +605,15 @@ Future<void> startSession() async {
     // Use the defaults when device storage is unavailable.
   }
 
-  session.onResponseCompleted = () {
-    if (soundEnabled) playWorkspaceSound(responseSound.toJS);
+  session.onResponseReady = (completion) {
+    notifyWorkspaceCompletion(jsonEncode({
+      ...completion,
+      'origin': session.bridge.origin,
+      'account': session.user?['id'] ?? session.username,
+      'sound': responseSound,
+      'soundEnabled': soundEnabled,
+      'nativeAndroid': Bridge.androidWebView,
+    }).toJS);
   };
   await session.start();
 }

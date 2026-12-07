@@ -22,6 +22,8 @@ export async function startDesktopCompanion({
   port=Number(process.env.CODEX_BRIDGE_PORT ?? 8787), bindAddress=process.env.CODEX_BRIDGE_BIND ?? '127.0.0.1',
   username=process.env.CODEX_LOGIN_USERNAME ?? userInfo().username,
   callerThreadId=process.env.CODEX_DESKTOP_CALLER_THREAD_ID,
+  defaultModel=process.env.CODEX_DESKTOP_DEFAULT_MODEL ?? '',
+  defaultEffort=process.env.CODEX_DESKTOP_DEFAULT_EFFORT ?? '',
 }={}) {
   if(!Number.isInteger(port)||port<0||port>65535||!isIP(bindAddress))throw Error('Invalid companion listen address');
   const tools=createDesktopTools({callerThreadId});
@@ -30,7 +32,7 @@ export async function startDesktopCompanion({
   let host,adapter;
   const reader=await startRuntime({backendPath,codexHome,cwd:homedir(),onStopped:()=>{adapter?.close();host?.close();}});
   try {
-    adapter=await createDesktopRuntime({reader,tools,codexHome,stateDirectory,uploadDirectory});
+    adapter=await createDesktopRuntime({reader,tools,codexHome,stateDirectory,uploadDirectory,defaultModel,defaultEffort});
     const auth=createUserAuthentication({accountFile,initialLoginFile,username,usersFile:join(dirname(accountFile),'desktop-users.json'),browserOrigin});
     // Native access is the signed-in operating-system owner's Desktop, never a tenant runtime.
     const authentication={...auth,signupEnabled:false,

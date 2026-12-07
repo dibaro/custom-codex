@@ -15,9 +15,10 @@ export function ComposerToolbar({ accessAnchor, modelAnchor, s, model, effort, a
   const c = useColors();
   const policy = accessChoices[s.access]?.[0] || s.access || accessChoices.host[0];
   const policyColor = s.access === "full" ? (c.dark ? "#ff954f" : "#9e4109") : c.muted;
-  const action = s.active ? "Stop" : "Send";
-  const busy = s.active ? s.stopping : s.sending;
-  const disabled = s.active ? s.stopping || !s.connected : !sendEnabled;
+  const canStop = s.active && s.canStop !== false;
+  const action = canStop ? "Stop" : "Send";
+  const busy = canStop ? s.stopping : s.sending;
+  const disabled = canStop ? s.stopping || !s.connected : !sendEnabled;
   const hit = { minHeight:44, alignItems:"center", justifyContent:"center", borderRadius:14 };
   const highlight = ({ pressed, hovered }) => pressed || hovered ? c.border : "transparent";
   return <View style={{flexDirection:"row", alignItems:"center"}}>
@@ -41,9 +42,9 @@ export function ComposerToolbar({ accessAnchor, modelAnchor, s, model, effort, a
       </Pressable>
     </View>
     <Pressable accessibilityRole="button" accessibilityLabel={action} accessibilityState={{disabled:!!disabled,busy:!!busy}}
-      disabled={disabled} onPress={s.active ? stop : submit} style={({pressed}) => [hit,{width:44,opacity:disabled && !busy ? 0.45 : pressed ? 0.7 : 1}]}>
+      disabled={disabled} onPress={canStop ? stop : submit} style={({pressed}) => [hit,{width:44,opacity:disabled && !busy ? 0.45 : pressed ? 0.7 : 1}]}>
       <View style={{width:28,height:28,borderRadius:14,alignItems:"center",justifyContent:"center",backgroundColor:c.dark ? "#dedede" : "#303030"}}>
-        {busy ? <LoadingMark label={action} size={18}/> : s.active ?
+        {busy ? <LoadingMark label={action} size={18}/> : canStop ?
           <View style={{width:9,height:9,borderRadius:1.5,backgroundColor:c.dark ? "#333333" : "#ffffff"}}/> :
           <Icon name="up" size={17} color={c.dark ? "#333333" : "#ffffff"}/>}
       </View>

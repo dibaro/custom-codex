@@ -234,13 +234,20 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/v1/attachments/image') return serveUploadImage(url, res, uploadDirectory, reply);
     if (url.pathname === '/v1/app-update' || url.pathname.startsWith('/v1/app-update/')) return serveAppUpdate(url, res, updateDirectory, reply);
+    if (url.pathname === '/v1/response-completions') {
+      if (!broker.inbox) return reply(404, { error: 'Response monitoring is unavailable' });
+      const cursor = url.searchParams.get('after');
+      if (cursor !== null && !/^\d{1,16}$/.test(cursor)) return reply(400, { error: 'Invalid completion cursor' });
+      try { return reply(200, { ...broker.inbox.completions(cursor === null ? null : Number(cursor)), accountId: session?.user?.id ?? null }); }
+      catch { return reply(503, { error: 'Response monitoring is temporarily unavailable' }); }
+    }
     if (url.pathname === '/v1/history') {
       try { return reply(200, context.readHistory ? await context.readHistory(url.searchParams.get('archived') === 'true', url.searchParams.get('cursor'), url.searchParams.get('searchTerm') ?? '') : readHistory(codexHome, url.searchParams.get('archived') === 'true', url.searchParams.get('cursor'), url.searchParams.get('searchTerm') ?? '')); }
       catch { return reply(503, { error: 'Local history catalogue unavailable for this backend version' }); }
     }
     if (req.url === '/v1/host') return reply(200, { name: hostname(), backendPid, backendVersion,
       user: session?.user, bridgeVersion: '2', runtimeMode, codexHome, configFile: join(codexHome, 'config.toml'), ready: broker.ready, epoch: broker.epoch,
-      capabilities: { clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: 20 * 1024 * 1024, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
+      capabilities: { ...context.capabilities, clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: 20 * 1024 * 1024, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
       initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
     if (req.url === '/v1/projects') {
       try { return reply(200, context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects())); }

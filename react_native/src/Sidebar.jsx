@@ -119,7 +119,7 @@ export default function Sidebar({ s, page, nav, search, update, open, close, tog
           expanded={s.sidebarExpanded?.projects !== false}
           onToggle={() => toggleSection("projects")}
         >
-          <SortableRows items={orderedItems(s.projects, s.sidebarLayout?.projects)}
+          <SortableRows showActivity items={orderedItems(s.projects, s.sidebarLayout?.projects)}
             selected={page === "Chats" ? s.projectId : null} title={p => p.name}
             activate={p => nav("Chats", p.id)} save={ids => saveOrder("projects", ids)} lockScroll={lockScroll} />
           <NavRow

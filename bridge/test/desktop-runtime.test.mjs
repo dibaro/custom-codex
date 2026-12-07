@@ -10,7 +10,7 @@ import {chatFile} from '../chat-files.mjs';
 
 const native='11111111-1111-4111-8111-111111111111';
 const envelope=(text,id=randomUUID())=>({id,type:'functionCallOutput',namespace:'codex_app',name:'send_message_to_thread',output:`<codex_delegation><source_thread_id>${native}</source_thread_id><input>${text}</input></codex_delegation>`});
-async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSummaryStatus}={}){
+async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSummaryStatus,nativePages=false}={}){
  const root=mkdtempSync(path.join(tmpdir(),'desktop-runtime-')),uploads=path.join(root,'uploads');mkdirSync(uploads,{mode:0o700});
  const state={threads:new Map([[native,{id:native,status:{type:'notLoaded'},turns:[{id:'old',status:'completed',items:[{id:'old-input',type:'userMessage',content:[{type:'text',text:'Hello'}]}]}]}]]),reads:[],sends:0,creates:0,status:'idle',queued:[]};
  const add=(id,text)=>state.threads.get(id).turns.push({id:randomUUID(),status:'completed',items:[envelope(text),{id:randomUUID(),type:'agentMessage',text:'Reply'}]});
@@ -20,6 +20,13 @@ async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSumma
    if (method==='model/list') return {data:[]};
    const thread=structuredClone(state.threads.get(params.threadId));
    if (method==='thread/read') return {thread};
+   if (method==='thread/turns/list') {
+     if (!nativePages) throw Object.assign(Error('requires paginated history'), {rpcCode:-32601});
+     assert.equal(params.sortDirection, 'desc');
+     assert.equal(params.itemsView, 'full');
+     const turns = [...thread.turns].reverse();
+     return {data:turns.slice(0,params.limit),nextCursor:turns.length>params.limit?'native-next':null};
+   }
    assert.equal(method,'thread/items/list');
    const turn=thread.turns.find(turn=>turn.id===params.turnId);
    return {data:turn.items.map(item=>({turnId:turn.id,item})),nextCursor:null};
@@ -32,7 +39,7 @@ async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSumma
 const params=(receipt=randomUUID(),text='Hello')=>({threadId:native,clientUserMessageId:receipt,input:[{type:'text',text}]});
 test('projects only typed Desktop envelopes without modifying the source',()=>{const item=envelope('Hello');assert.equal(projectDesktopItem(item).type,'userMessage');assert.equal(item.type,'functionCallOutput');assert.equal(projectDesktopItem({...item,namespace:'other'}).type,'functionCallOutput');});
 test('independent reader denies all writer methods',()=>{let calls=0;const read=readOnlyDesktopReader({call(){calls++;}});for(const method of ['turn/start','thread/resume','thread/start','turn/interrupt'])assert.throws(()=>read(method,{}));assert.equal(calls,0);});
-test('resume and history read never resume an independent writer',async t=>{const {runtime,state}=await fixture(t);await runtime.call('thread/resume',{threadId:native});await runtime.call('thread/turns/list',{threadId:native});assert.equal(state.sends,0);assert.ok(state.reads.every(m=>m==='thread/read'));});
+test('resume and history read never resume an independent writer',async t=>{const {runtime,state}=await fixture(t);await runtime.call('thread/resume',{threadId:native});await runtime.call('thread/turns/list',{threadId:native});assert.equal(state.sends,0);assert.deepEqual(state.reads,['thread/read','thread/turns/list','thread/read']);});
 test('receipt binds only the new native input and dedupes the same request',async t=>{const {runtime,state}=await fixture(t);const p=params();const result=await runtime.call('turn/start',p);assert.equal(result.turn.items[0].clientUserMessageId,p.clientUserMessageId);const r=await runtime.call('thread/read',{threadId:native});assert.equal(r.thread.turns[0].items[0].clientUserMessageId,undefined);await runtime.call('turn/start',p);assert.equal(state.sends,1);});
 test('concurrent duplicate requests invoke the native mutation once',async t=>{const {runtime,state}=await fixture(t);const p=params();await Promise.all([runtime.call('turn/start',p),runtime.call('turn/start',p)]);assert.equal(state.sends,1);});
 test('late echo is reconciled after an empty ack; unrelated tool activity is not a turn ack',async t=>{const {runtime,state}=await fixture(t,{delayEcho:true,unrelated:true});const p=params();assert.deepEqual(await runtime.call('turn/start',p),{});state.queued.shift()();const r=await runtime.call('thread/read',{threadId:native});assert.equal(r.thread.turns.at(-1).items[0].clientUserMessageId,p.clientUserMessageId);});
@@ -83,4 +90,45 @@ test('downloads a normalized file reference through the paginated Desktop reader
   }
   assert.ok(state.reads.includes('thread/items/list'));
   await assert.rejects(chatFile(runtime,{...ids,source:'other.pdf'}),{status:403});
+});
+
+test('mobile history fits a byte budget and keeps older turns stable while new turns arrive', async t => {
+  const {runtime,state}=await fixture(t);
+  const thread=state.threads.get(native);
+  const makeTurn=(id,length)=>({id,status:'completed',items:[{id:'message-'+id,type:'agentMessage',text:'x'.repeat(length)}]});
+  const largeOld=makeTurn('large-old',550_000);
+  const first=makeTurn('first',200_000), second=makeTurn('second',200_000);
+  const latest=makeTurn('latest',200_000);
+  thread.turns=[largeOld,first,second,latest];
+  const start=await runtime.call('thread/turns/list',{threadId:native,limit:20});
+  assert.deepEqual(start.data,[latest,second]);
+  assert.equal(start.nextCursor,'turn:second');
+  thread.turns.push(makeTurn('new-arrival',1));
+  const older=await runtime.call('thread/turns/list',{threadId:native,cursor:start.nextCursor});
+  assert.deepEqual(older.data,[first]);
+  assert.equal(older.nextCursor,'turn:first');
+  const last=await runtime.call('thread/turns/list',{threadId:native,cursor:older.nextCursor});
+  assert.deepEqual(last.data,[largeOld]);
+  assert.equal(last.nextCursor,null);
+  const legacy=await runtime.call('thread/turns/list',{threadId:native,cursor:'3',limit:1});
+  assert.deepEqual(legacy.data,[first]);
+});
+
+test('opening a modern chat reads only the requested page and keeps live updates out of earlier history', async t => {
+  const {runtime,state}=await fixture(t,{nativePages:true});
+  const thread=state.threads.get(native), frames=[];
+  thread.turns.push({id:'initial',status:'completed',items:[{id:'reply',type:'agentMessage',text:'Initial reply'}]});
+  const page=await runtime.call('thread/turns/list',{threadId:native,limit:1});
+  assert.deepEqual(page.data.map(turn=>turn.id),['initial']);
+  assert.equal(page.nextCursor,'turn:initial');
+  assert.deepEqual(state.reads,['thread/turns/list']);
+  runtime.broker.addClient('fixture',frame=>frames.push(frame));
+  runtime.broker.clients.get('fixture').subscribed=true;
+  thread.turns.push({id:'next',status:'completed',items:[{id:'new',type:'agentMessage',text:'Live reply'}]});
+  const deadline=Date.now()+700;
+  const completions=()=>frames.filter(frame=>frame.message?.method==='item/completed');
+  while (!completions().length && Date.now()<deadline) await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(completions().map(frame=>frame.message.params.item.id),['new']);
+  const older=await runtime.call('thread/turns/list',{threadId:native,cursor:page.nextCursor});
+  assert.deepEqual(older.data.map(turn=>turn.id),['old']);
 });

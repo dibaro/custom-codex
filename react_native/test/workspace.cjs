@@ -101,7 +101,7 @@ const assert = require("node:assert/strict");
             { id: "p", name: "Sample project", rootPaths: ["/tmp/p"] },
             { id: "another", name: "Another project", rootPaths: [] },
           ],
-          assignments: { a: "p" },
+          assignments: { a: "p", "off-catalogue": "another" },
         });
       if (p === "/v1/history") return response({ data: [
         thread, {...thread, id:"b", name:"Another conversation"},
@@ -273,19 +273,30 @@ const assert = require("node:assert/strict");
     const recent = button("Recent chats");
     const projectRow = button("Sample project");
     const recentRow = recent.locator("..").getByRole("button", {name: "Sample conversation", exact: true});
+    const runningProject = button("Sample project, Working");
+    const unreadProject = button("Sample project, New response");
+    const otherProject = button("Another project");
     await projectRow.waitFor();
     await recentRow.waitFor();
+    assert.equal(await projectRow.getByTestId("chat-working-indicator").count(), 0);
     assert.equal(await recentRow.getByTestId("chat-working-indicator").count(), 0);
+    event("turn/started", {threadId:"off-catalogue", turn:{id:"off-catalogue-turn", status:"inProgress"}});
+    await button("Another project, Working").getByTestId("chat-working-indicator").waitFor();
+    await projectRow.waitFor();
+    event("turn/completed", {threadId:"off-catalogue", turn:{id:"off-catalogue-turn", status:"completed"}});
+    await otherProject.waitFor();
     event("turn/started", {threadId:"a", turn:{id:"sidebar-turn", status:"inProgress"}});
     const liveRow = recent.locator("..").getByRole("button", {name: "Sample conversation, Working", exact: true});
     await liveRow.getByTestId("chat-working-indicator").waitFor();
     assert.equal(await liveRow.getAttribute("aria-busy"), "true");
-    assert.equal(await projectRow.getByTestId("chat-working-indicator").count(), 0);
+    await runningProject.getByTestId("chat-working-indicator").waitFor();
+    assert.equal(await runningProject.getAttribute("aria-busy"), "true");
     const unreadEntry = {...inboxItem, id:"a", serial:inboxItem.serial + 1};
     event("bridge/inboxChanged", {item:unreadEntry, unread:inboxItem.unread + 1});
     await page.waitForFunction(() => workspaceSnapshot.recent.find(chat => chat.id === "a")?.unread);
     assert.equal(await liveRow.getByTestId("chat-unread-indicator").count(), 0);
-    await projectRow.click();
+    assert.equal(await runningProject.getByTestId("chat-unread-indicator").count(), 0);
+    await runningProject.click();
     const activeProjectChat = button("Sample conversation, Working");
     await activeProjectChat.getByTestId("chat-working-indicator").waitFor();
     await activeProjectChat.getByText("Working", {exact: true}).waitFor();
@@ -295,9 +306,12 @@ const assert = require("node:assert/strict");
     await unreadProjectChat.getByTestId("chat-unread-indicator").waitFor();
     assert.equal(await unreadProjectChat.getByTestId("chat-working-indicator").count(), 0);
     await button("Open navigation").click();
+    await unreadProject.getByTestId("chat-unread-indicator").waitFor();
+    assert.equal(await unreadProject.getByTestId("chat-working-indicator").count(), 0);
     await recent.locator("..").getByRole("button", {name: "Sample conversation, New response", exact: true})
       .getByTestId("chat-unread-indicator").waitFor();
     event("bridge/inboxChanged", {removed:"a", unread:inboxItem.unread});
+    await projectRow.waitFor();
     await recentRow.waitFor();
     assert.equal(await recentRow.getByTestId("chat-unread-indicator").count(), 0);
     assert.equal(await projects.getAttribute("aria-expanded"), "true");

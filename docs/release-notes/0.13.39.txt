@@ -1,0 +1,1 @@
+Show a blue activity spinner or unread dot next to project names in the navigation drawer.

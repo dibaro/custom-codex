@@ -113,6 +113,14 @@ class ChatController extends ChangeNotifier {
   final _runningTurns = <String, String>{};
   Set<String>? _activityEventsDuringSync;
 
+  Iterable<String> get runningChatIds sync* {
+    if (!connected) return;
+    yield* _runningTurns.keys;
+    if (threadId.isNotEmpty && active && !_runningTurns.containsKey(threadId)) {
+      yield threadId;
+    }
+  }
+
   bool isChatRunning(Json chat) {
     final id = str(chat['id']);
     return connected &&

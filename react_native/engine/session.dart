@@ -79,6 +79,36 @@ Json summary(Json chat) => {
   'projectId': projectFor(chat, session.projects, session.assignments),
 };
 
+List<Json> projectsWithActivity(ChatController s) {
+  if (s.projects.isEmpty) return s.projects;
+  final chatsById = {
+    for (final chat in s.recentChats) str(chat['id']): chat,
+    for (final chat in s.chats) str(chat['id']): chat,
+    if (s.selected != null) s.threadId: s.selected!,
+  };
+  String? projectForId(String id) {
+    final chat = chatsById[id] ?? {'id': id};
+    if (id.isEmpty || chat['archived'] == true) return null;
+    return projectFor(chat, s.projects, s.assignments);
+  }
+
+  final runningProjects = s.runningChatIds.map(projectForId).nonNulls.toSet();
+  final unreadProjects = {
+    for (final entry in chatsById.entries)
+      if (entry.value['isUnread'] == true) projectForId(entry.key),
+    for (final item in s.inbox)
+      if (item['unread'] == 1) projectForId(str(item['id'])),
+  };
+  return [
+    for (final project in s.projects)
+      {
+        ...project,
+        'running': runningProjects.contains(project['id']),
+        'unread': unreadProjects.contains(project['id']),
+      },
+  ];
+}
+
 void emit() {
   if (localDraftEdit) return;
   final s = session;
@@ -124,7 +154,7 @@ void emit() {
       'notificationOpenVersion': notificationOpenVersion,
       'sidebarExpanded': sidebarExpanded,
       'sidebarLayout': sidebarLayout,
-      'projects': s.projects,
+      'projects': projectsWithActivity(s),
       'projectId': s.projectId,
       'chats': s.visibleChats.map(summary).toList(),
       'inbox': s.inbox,

@@ -4,6 +4,8 @@ import {homedir} from 'node:os';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { Broker } from './broker.mjs';
+import { ReplyInbox } from './reply-inbox.mjs';
+import { desktopChatList, desktopChatStatus, readDesktopChatOptions } from './desktop-chat-metadata.mjs';
 import {readHistory as localHistory} from './host.mjs';
 import {desktopMessageWithImages, isThreadId} from './desktop-app-tools.mjs';
 
@@ -21,7 +23,7 @@ export function readOnlyDesktopReader(reader) {
     return reader.call(method,params);
   };
 }
-export async function createDesktopRuntime({reader,tools,codexHome=path.join(homedir(),'.codex'),backendVersion='unknown',stateDirectory,uploadDirectory,pollMs=2000,ackAttempts=12,projectReader=createProjectCatalogue({home:codexHome,tools}),historyReader=localHistory}) {
+export async function createDesktopRuntime({reader,tools,codexHome=path.join(homedir(),'.codex'),backendVersion='unknown',stateDirectory,uploadDirectory,pollMs=2000,ackAttempts=12,projectReader=createProjectCatalogue({home:codexHome,tools}),historyReader=localHistory, optionReader=readDesktopChatOptions, defaultModel='', defaultEffort=''}) {
   mkdirSync(stateDirectory,{recursive:true,mode:0o700});
   const aliasFile=path.join(stateDirectory,'desktop-aliases.json');
   let aliases={};try{aliases=JSON.parse(readFileSync(aliasFile,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
@@ -32,6 +34,65 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
   let receipts={};try{receipts=JSON.parse(readFileSync(receiptFile,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
   const saveReceipts=()=>{const temp=receiptFile+'.new';writeFileSync(temp,JSON.stringify(receipts)+'\n',{mode:0o600});renameSync(temp,receiptFile);};
   const pendingSends=new Map(),statusCache=new Map();
+  const recent=new Map();
+  const completionFloor=Math.floor(Date.now()/1000);
+  let lastCatalogue=0, cataloguePending;
+  const checkedForCompletion=new Map();
+  const inbox=new ReplyInbox(path.join(stateDirectory,'reply-inbox.sqlite'),
+    params=>broker.event({method:'bridge/inboxChanged',params}));
+
+  function saveCompletion(id, turn, title) {
+    if (closed || turn.status!=='completed') return;
+    inbox.complete(id, turn.id, title);
+  }
+
+  async function refreshRecent(force=false) {
+    if (cataloguePending) return cataloguePending;
+    if (!force && Date.now()-lastCatalogue<4000) return;
+    lastCatalogue=Date.now();
+    cataloguePending=(async()=>{
+      const list=desktopChatList(await tools.json('list_threads',{mode:'recent',limit:50}));
+      if(closed)return;
+      const previous=new Map(recent);
+      recent.clear();
+      for(const row of list) {
+        const id=clientId(row.id);
+        recent.set(id,row);
+        const old=previous.get(id);
+        if(old?.status?.type!==row.status?.type)
+          emit('thread/status/changed',{threadId:id,status:row.status});
+        if(old?.isUnread!==row.isUnread && typeof row.isUnread==='boolean')
+          emit('bridge/desktopReadState',{threadId:id,isUnread:row.isUnread});
+      }
+      for(const [id,old] of previous) if(old.status?.type==='active'&&!recent.has(id))
+        emit('thread/status/changed',{threadId:id,status:{type:'idle'}});
+      // Fetch only changed or active chats. The native summary supplies completion time
+      // even when the independent reader has not loaded the conversation.
+      const changed=list.filter(row=>{
+        const before=previous.get(clientId(row.id));
+        return row.status?.type==='active'||before?.status?.type==='active'||
+          (row.updatedAt>=completionFloor && checkedForCompletion.get(row.id)!==row.updatedAt);
+      });
+      await Promise.allSettled(changed.map(async row=>{
+        const detail=await tools.json('read_thread',{threadId:row.id,turnLimit:5,itemLimit:1,maxOutputCharsPerItem:0});
+        for(const turn of (detail.turns??[]).slice().reverse())
+          if(turn.completedAt>=completionFloor) saveCompletion(clientId(row.id),turn,row.title);
+        if(checkedForCompletion.size>=256)checkedForCompletion.delete(checkedForCompletion.keys().next().value);
+        checkedForCompletion.set(row.id,row.updatedAt);
+      }));
+    })().catch(()=>{}).finally(()=>{cataloguePending=null;});
+    return cataloguePending;
+  }
+
+  function chatOptions(id, thread={}, response={}) {
+    const saved=optionReader(codexHome,nativeId(id));
+    const model=thread.model||response.model||saved.model;
+    const effort=thread.reasoningEffort||response.reasoningEffort||saved.reasoningEffort;
+    return {
+      ...(model||defaultModel?{model:model||defaultModel}:{}),
+      ...(effort||(!model&&defaultEffort)?{reasoningEffort:effort||defaultEffort}:{}),
+    };
+  }
   const readerCall=readOnlyDesktopReader(reader);
   let closed=false,polling=false;
   const watched=new Map(),snapshots=new Map();
@@ -40,7 +101,7 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     if(cached&&Date.now()-cached.at<1500)return cached.value;
     if(cached?.pending)return cached.pending;
     const pending=tools.json('read_thread',{threadId:nativeId(id),includeTurns:false}).then(r=>{
-      const value=r.thread?.status;
+      const value=desktopChatStatus(r.thread?.status);
       if(!value||typeof value.type!=='string')throw failure('Desktop status is unavailable');
       statusCache.set(id,{at:Date.now(),value});return value;
     }).catch(error=>{statusCache.delete(id);throw error;});
@@ -68,8 +129,12 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     return reconcile(id,copy);
   }
   async function readHistory(archived=false,cursor=null,searchTerm=''){
+    if (!lastCatalogue) await refreshRecent();
     const history=await historyReader(codexHome,archived,cursor,searchTerm);
-    return {...history,data:history.data.map(row=>normalize(row))};
+    return {...history,data:history.data.map(row=>{
+      const thread=normalize(row), live=recent.get(thread.id);
+      return live ? {...thread,status:live.status??thread.status,isUnread:live.isUnread} : thread;
+    })};
   }
   async function readProjects(){const original=await projectReader(codexHome);const result={...original,assignments:{...original.assignments}};for(const [id,a] of Object.entries(aliases))if(a.realId&&result.assignments[a.realId]){result.assignments[id]=result.assignments[a.realId];delete result.assignments[a.realId];}return result;}
   async function read(id,includeTurns=true,watch=true){
@@ -78,13 +143,19 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     const response=await readerCall('thread/read',{threadId:nativeId(id),includeTurns});
     response.thread=normalize(response.thread,id);
     response.thread.status=await nativeStatus(id);
+    Object.assign(response.thread,chatOptions(id,response.thread,response));
+    const unread=recent.get(id)?.isUnread;
+    if(typeof unread==='boolean') response.thread.isUnread=unread;
     if(watch&&includeTurns){watched.delete(id);watched.set(id,Date.now());if(watched.size>6){const first=watched.keys().next().value;watched.delete(first);snapshots.delete(first);}snapshots.set(id,response.thread);}
     return response;
   }
   const emit=(method,params)=>broker.receive({method,params});
   function diff(id,before,after){
     const turns=new Map((before?.turns??[]).map(t=>[t.id,t]));
-    for(const turn of after.turns??[]){const old=turns.get(turn.id);if(old?.status!=='inProgress'&&turn.status==='inProgress')emit('turn/started',{threadId:id,turn:{...turn,items:[]}});const items=new Map((old?.items??[]).map(i=>[i.id,i]));for(const item of turn.items??[])if(JSON.stringify(items.get(item.id))!==JSON.stringify(item))emit('item/completed',{threadId:id,turnId:turn.id,item});if(turn.status==='completed'&&(!old||old.status!=='completed'))emit('turn/completed',{threadId:id,turn});}
+    for(const turn of after.turns??[]){const old=turns.get(turn.id);if(old?.status!=='inProgress'&&turn.status==='inProgress')emit('turn/started',{threadId:id,turn:{...turn,items:[]}});const items=new Map((old?.items??[]).map(i=>[i.id,i]));for(const item of turn.items??[])if(JSON.stringify(items.get(item.id))!==JSON.stringify(item))emit('item/completed',{threadId:id,turnId:turn.id,item});if(turn.status==='completed'&&(!old||old.status!=='completed')){
+      saveCompletion(id,turn,after.name||recent.get(id)?.title);
+      emit('turn/completed',{threadId:id,turn});
+    }}
     if(JSON.stringify(before?.status)!==JSON.stringify(after.status))emit('thread/status/changed',{threadId:id,status:after.status??{type:'idle'}});
   }
   function prompt(input){const texts=[],images=[];for(const part of input??[]){if(part.type==='text')texts.push(part.text??'');else if(part.type==='localImage'){
@@ -104,9 +175,15 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     if(receiptId){receipts[receiptId]={threadId:id,prompt:text,input:params.input,beforeIds:(before.turns??[]).flatMap(t=>(t.items??[]).map(i=>i.id)),state:'submitting'};saveReceipts();}
     try{
       if(draft&&!draft.realId){if(draft.state!=='draft')throw failure('Check Desktop before retrying the first message; it was not resent',-32098);draft.state='submitting';persist();
-        draft.realId=await tools.createChat(await tools.targetForCwd(draft.cwd),text,params.model||draft.model||undefined);draft.state='created';persist();
+        const model=params.model||draft.model||defaultModel;
+        const effort=params.effort||(model && model===defaultModel ? defaultEffort : '');
+        draft.realId=await tools.createChat(await tools.targetForCwd(draft.cwd),text,model||undefined,effort||undefined);
+        draft.state='created';persist();
       }else{
-        const args={threadId:nativeId(id),prompt:text,...(params.model?{model:params.model}:{}),...(params.effort?{thinking:params.effort}:{})};
+        const saved=optionReader(codexHome,nativeId(id));
+        const model=params.model||(!saved.model?defaultModel:'');
+        const thinking=params.effort||(!params.model&&!saved.model?defaultEffort:'');
+        const args={threadId:nativeId(id),prompt:text,...(model?{model}:{}),...(thinking?{thinking}:{})};
         await tools.tool('send_message_to_thread',args);
       }
     }catch(error){if(receiptId){receipts[receiptId].state='uncertain';saveReceipts();}if(draft&&!draft.realId){draft.state='uncertain';persist();}if(error.rpcCode)throw error;throw failure('Delivery is uncertain; check the Desktop conversation before sending again',-32098);}
@@ -131,7 +208,32 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
       case 'initialize': return {userAgent:'Custom Codex Desktop companion'};
       case 'thread/list':return readHistory(params.archived===true,params.cursor??null,params.searchTerm??'');
       case 'model/list':return readerCall('model/list',{});
-      case 'thread/loaded/list':return {data:[]};
+      case 'thread/loaded/list':{
+        await refreshRecent();
+        return {data:[...recent].filter(([,row])=>row.status?.type==='active').map(([id])=>id)};
+      }
+      case 'thread/archive':
+      case 'thread/unarchive':{
+        if(!isThreadId(nativeId(id))||(aliases[id]&&!aliases[id].realId))
+          throw failure('Choose an existing Desktop chat',-32602);
+        const archived=method==='thread/archive';
+        if(archived&&(await nativeStatus(id)).type==='active')
+          throw failure('Wait for this chat to finish before archiving it',-32602);
+        await tools.tool('set_thread_archived',{threadId:nativeId(id),source:'codex',hostId:'local',archived});
+        recent.delete(id);lastCatalogue=0;
+        if(archived){watched.delete(id);snapshots.delete(id);}
+        return {};
+      }
+      case 'thread/readState':{
+        if(!isThreadId(nativeId(id))||(aliases[id]&&!aliases[id].realId))return {};
+        const serial=inbox.serial(id);
+        await tools.tool('set_thread_read_state',{threadId:nativeId(id),source:'codex',hostId:'local',read:true});
+        const current=recent.get(id);
+        if(current)recent.set(id,{...current,isUnread:false});
+        if(serial)inbox.read(id,serial);
+        emit('bridge/desktopReadState',{threadId:id,isUnread:false});
+        return {};
+      }
       case 'thread/read':return read(id,params.includeTurns!==false);
       case 'thread/resume':checkOptions(params);return read(id,!params.excludeTurns);
       case 'thread/turns/list':{const r=await read(id,true);const turns=[...(r.thread.turns??[])].reverse();const offset=Number(params.cursor??0);const limit=Math.min(100,Math.max(1,params.limit??20));return {data:turns.slice(offset,offset+limit),nextCursor:offset+limit<turns.length?String(offset+limit):null};}
@@ -148,8 +250,8 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
       default:throw failure('Use Desktop for this control; native history and message delivery are available here');
     }
   }
-  const broker=new Broker({upstream(message){Promise.resolve(call(message.method,message.params)).then(result=>broker.receive({id:message.id,result}),error=>broker.receive({id:message.id,error:{code:error.rpcCode??-32002,message:error.message}}));return true;},desktop(){}});
+  const broker=new Broker({inbox,upstream(message){Promise.resolve(call(message.method,message.params)).then(result=>broker.receive({id:message.id,result}),error=>broker.receive({id:message.id,error:{code:error.rpcCode??-32002,message:error.message}}));return true;},desktop(){}});
   broker.initResult={userAgent:'Custom Codex Desktop companion'};broker.ready=true;broker.desktopNotificationSeen=true;
-  const timer=setInterval(async()=>{if(closed||polling||!broker.clients.size)return;polling=true;try{for(const [id] of watched){if(closed)break;try{const after=(await read(id,true,false)).thread;const before=snapshots.get(id);if(before)diff(id,before,after);snapshots.set(id,after);}catch{/* Keep the last valid snapshot during transient reader errors. */}}}finally{polling=false;}},pollMs);timer.unref();
-  return {broker,call,readHistory,readProjects,codexHome,backendVersion,runtimeMode:'desktop-companion',backendPid:process.pid,close(){closed=true;clearInterval(timer);broker.ready=false;}};
+  const timer=setInterval(async()=>{if(closed||polling)return;polling=true;try{await refreshRecent();if(!broker.clients.size)return;for(const [id] of watched){if(closed)break;try{const after=(await read(id,true,false)).thread;const before=snapshots.get(id);if(!closed&&before)diff(id,before,after);snapshots.set(id,after);}catch{/* Keep the last valid snapshot during transient reader errors. */}}}finally{polling=false;}},pollMs);timer.unref();
+  return {broker,call,readHistory,readProjects,codexHome,backendVersion,runtimeMode:'desktop-companion',backendPid:process.pid,capabilities:{desktopDirectFollowups:true,desktopReadState:true,desktopDefaultModel:defaultModel,desktopDefaultEffort:defaultEffort},close(){if(closed)return;closed=true;clearInterval(timer);broker.ready=false;inbox.close();}};
 }

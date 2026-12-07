@@ -35,7 +35,7 @@ export default function ResponseNotificationSettings({ sound, soundEnabled }) {
       <Switch accessibilityLabel="Pop-up when a response finishes" disabled={busy}
         value={!!status.requested} onValueChange={enabled => perform("setResponseNotifications", { enabled })} />
     </Row>
-    <Label variant="small">Tap an alert to open its chat. Alerts use the sound selected below while this app stays connected.</Label>
+    <Label variant="small">Tap an alert to open its chat. The quiet monitoring notification keeps alerts available in the background.</Label>
     {status.requested && !status.enabled && <Label variant="error">Allow notifications in Android settings to see response alerts.</Label>}
     {status.requested && status.enabled && status.headsUpAllowed === false && <Label variant="muted">Enable “Pop on screen” for the selected response sound in Android notification settings.</Label>}
     {!!error && <Label variant="error">{error}</Label>}

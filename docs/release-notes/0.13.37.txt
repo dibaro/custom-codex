@@ -1,0 +1,1 @@
+Use the saved Desktop model and reasoning effort in each chat. Send follow-ups directly while Desktop is working, or put them in the optional queue. Archive and restore Desktop chats, see ongoing work and new responses in the sidebar, and receive Android response alerts while its foreground monitor is active.

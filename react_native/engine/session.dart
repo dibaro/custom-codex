@@ -73,6 +73,8 @@ Json summary(Json chat) => {
   'archived': chat['archived'] == true,
   'pinned': session.isPinned(chat),
   'running': session.isChatRunning(chat),
+  'unread': chat['isUnread'] == true ||
+      session.inbox.any((item) => item['id'] == chat['id'] && item['unread'] == 1),
   'pending': session.hasPending(str(chat['id'])),
   'projectId': projectFor(chat, session.projects, session.assignments),
 };
@@ -151,15 +153,17 @@ void emit() {
       'canSend': s.canSend,
       'canQueue': s.canQueue,
       'canSteer': s.canSteer,
+      'canStop': s.canStop,
+      'desktopDirectFollowups': s.desktopDirectFollowups,
       'activeTurn': s.timeline.active,
       'canModel': s.canChangeModelOptions,
       'canMode': s.canChangeModeOrAccess,
       'mode': s.mode,
       'access': s.effectiveAccess,
       'accessModes': s.accessModes,
-      'model': s.model,
+      'model': s.desktopDirectFollowups ? s.effectiveModel : s.model,
       'models': s.models,
-      'effort': s.effort,
+      'effort': s.desktopDirectFollowups ? s.effectiveEffort : s.effort,
       'efforts': s.efforts,
       'defaultEffort': s.defaultEffort,
       'capabilities': s.capabilities,
@@ -400,7 +404,7 @@ Future<Object?> execute(String operation, Json p) async {
       );
     case 'send':
       s.updateDraft(p['text']);
-      if (s.canQueue && p['steer'] != true) {
+      if (s.canQueue && p['steer'] != true && (p['queue'] == true || !s.desktopDirectFollowups)) {
         await s.queueDraft();
       } else {
         await s.send(steer: p['steer'] == true);

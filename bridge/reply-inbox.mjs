@@ -33,15 +33,28 @@ export class ReplyInbox {
     this.changed({item: this.db.prepare(select + ' WHERE c.thread=?').get(id), unread: this.unread()});
   }
 
-  complete(id, turn) {
+  completions(after = null) {
+    if (after !== null && (!Number.isSafeInteger(after) || after < 0)) throw Error('Invalid completion cursor');
+    // sqlite_sequence preserves the watermark when the newest chat is deleted.
+    const latest = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='inbox_responses'").get()?.seq ?? 0;
+    if (after === null || after > latest) return { cursor: String(latest), items: [] };
+    const items = this.db.prepare(`SELECT r.serial, r.thread AS threadId, r.turn AS turnId,
+      c.title, r.time AS completedAt FROM inbox_responses r JOIN inbox_chats c ON c.thread=r.thread
+      WHERE r.serial>? ORDER BY r.serial LIMIT ?`).all(after, pageSize);
+    return { cursor: String(items.length === pageSize ? items.at(-1).serial : latest), items };
+  }
+
+  complete(id, turn, name = '') {
     if (typeof id !== 'string' || !id || typeof turn !== 'string' || !turn) return false;
     this.db.exec('BEGIN IMMEDIATE');
     let inserted;
     try {
       inserted = this.db.prepare('INSERT INTO inbox_responses(thread,turn,time) VALUES(?,?,?) ON CONFLICT(thread,turn) DO NOTHING')
         .run(id, turn, Date.now());
-      if (inserted.changes) this.db.prepare(`INSERT INTO inbox_chats(thread,serial) VALUES(?,?)
-        ON CONFLICT(thread) DO UPDATE SET serial=excluded.serial, unread=1`).run(id, inserted.lastInsertRowid);
+      if (inserted.changes) this.db.prepare(`INSERT INTO inbox_chats(thread,serial,title) VALUES(?,?,?)
+        ON CONFLICT(thread) DO UPDATE SET serial=excluded.serial, unread=1,
+          title=CASE WHEN excluded.title='' THEN inbox_chats.title ELSE excluded.title END`)
+        .run(id, inserted.lastInsertRowid, typeof name === 'string' ? name.trim().slice(0, 200) : '');
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -57,6 +70,8 @@ export class ReplyInbox {
     if (this.db.prepare('UPDATE inbox_chats SET title=? WHERE thread=? AND title<>?').run(title,id,title).changes)
       this.notify(id);
   }
+
+  serial(id) { return this.db.prepare('SELECT serial FROM inbox_chats WHERE thread=?').get(id)?.serial; }
 
   read(id, serial) {
     if (typeof id !== 'string' || !Number.isSafeInteger(serial) || serial <= 0) throw Error('Invalid inbox entry');

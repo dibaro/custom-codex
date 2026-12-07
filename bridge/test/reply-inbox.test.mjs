@@ -29,3 +29,25 @@ test('completed chats persist across sessions, deduplicate turns and paginate ne
     assert.equal(a.unread(), 50);
   } finally { a.close(); b.close(); rmSync(dir, {recursive:true, force:true}); }
 });
+
+test('completion feed baselines without history and preserves its cursor through reads and deletion', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reply-feed-'));
+  const box = new ReplyInbox(join(dir, 'feed'), () => {});
+  try {
+    box.complete('chat', 'old', 'Chat title');
+    const baseline = box.completions();
+    assert.deepEqual(baseline, {cursor:'1', items:[]});
+    box.complete('chat', 'new');
+    box.complete('chat', 'new');
+    const next = box.completions(Number(baseline.cursor));
+    assert.deepEqual(next.items.map(({threadId,turnId,title}) => ({threadId,turnId,title})), [
+      {threadId:'chat',turnId:'new',title:'Chat title'},
+    ]);
+    box.read('chat', box.serial('chat'));
+    assert.equal(box.completions(Number(baseline.cursor)).items.length, 1);
+    box.remove('chat');
+    assert.deepEqual(box.completions(Number(next.cursor)), {cursor:next.cursor,items:[]});
+    box.complete('other', 'later');
+    assert.equal(box.completions(Number(next.cursor)).items[0].turnId, 'later');
+  } finally { box.close(); rmSync(dir, {recursive:true, force:true}); }
+});

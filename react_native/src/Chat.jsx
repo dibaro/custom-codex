@@ -100,11 +100,11 @@ export default function Chat({ s, act, showPreview, request, report }) {
     !attaching.current && !picking && !s.uploading && !s.sending &&
     (s.canSend || s.canQueue) && (!!text.trim() || s.attachments.length > 0);
 
-  async function submit(text) {
+  async function submit(text, queue = false) {
     if (submitting.current || !canSubmit(text)) return;
     submitting.current = true;
     try {
-      await chatAct("send", { text });
+      await chatAct("send", { text, queue });
     } finally {
       submitting.current = false;
     }
@@ -151,11 +151,11 @@ export default function Chat({ s, act, showPreview, request, report }) {
       {s.active && (draft.trim().length > 0 || s.attachments.length > 0) &&
         <Row style={{justifyContent:"flex-end", paddingHorizontal:8, gap:2}}>
           {s.canSteer && <Button quiet disabled={!canSubmit(draft)} onPress={() => chatAct("send", {text:draft, steer:true})}>Steer</Button>}
-          {s.canQueue && <Button quiet disabled={!canSubmit(draft)} onPress={() => submit(draft)}>Queue</Button>}
+          {s.canQueue && <Button quiet disabled={!canSubmit(draft)} onPress={() => submit(draft, true)}>Queue</Button>}
         </Row>}
       <ComposerToolbar accessAnchor={accessAnchor} modelAnchor={modelAnchor} s={s} model={modelDisplay} effort={effortLabel} picking={picking}
         attach={() => M("attach")} options={() => M("options")} access={() => M("access")}
-        submit={() => submit(draft)} sendEnabled={canSubmit(draft)} stop={() => chatAct("stop")}/>
+        submit={() => submit(draft)} sendEnabled={canSubmit(draft) && (!s.desktopDirectFollowups || s.canSend)} stop={() => chatAct("stop")}/>
     </View>
   );
   return (

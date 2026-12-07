@@ -36,9 +36,11 @@ Failed or interrupted turns do not produce success alerts. The Android alert
 contains the chat title, not the answer text, and hides the title on the lock
 screen. Sign-out, account changes and disabling pop-ups cancel response alerts.
 
-This uses the app's existing live session. It does not add a foreground service,
-boot receiver, remote push provider or delivery while Android has suspended or
-force-stopped the app. The laptop/server and network/VPN must remain reachable.
+The opt-in also starts a quiet Android foreground monitor for the signed-in
+server. It checks the authenticated completion feed while the app is in the
+background. The monitoring notification has a **Turn off** action. Android may
+stop the service after a force-stop, reboot, battery restriction, or the Android
+15 data-sync limit. Reopen the app to resume. The server must remain reachable.
 
 ## Checks
 

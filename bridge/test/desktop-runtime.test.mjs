@@ -8,13 +8,13 @@ import {createDesktopRuntime,projectDesktopItem,readOnlyDesktopReader} from '../
 
 const native='11111111-1111-4111-8111-111111111111';
 const envelope=(text,id=randomUUID())=>({id,type:'functionCallOutput',namespace:'codex_app',name:'send_message_to_thread',output:`<codex_delegation><source_thread_id>${native}</source_thread_id><input>${text}</input></codex_delegation>`});
-async function fixture(t,{fail=false,delayEcho=false,unrelated=false}={}){
+async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSummaryStatus}={}){
  const root=mkdtempSync(path.join(tmpdir(),'desktop-runtime-')),uploads=path.join(root,'uploads');mkdirSync(uploads,{mode:0o700});
  const state={threads:new Map([[native,{id:native,status:{type:'notLoaded'},turns:[{id:'old',status:'completed',items:[{id:'old-input',type:'userMessage',content:[{type:'text',text:'Hello'}]}]}]}]]),reads:[],sends:0,creates:0,status:'idle',queued:[]};
  const add=(id,text)=>state.threads.get(id).turns.push({id:randomUUID(),status:'completed',items:[envelope(text),{id:randomUUID(),type:'agentMessage',text:'Reply'}]});
  const options={stateDirectory:root,uploadDirectory:uploads,pollMs:10,ackAttempts:1,
  reader:{async call(method,params){state.reads.push(method);assert.ok(['thread/read','model/list'].includes(method));return method==='model/list'?{data:[]}:{thread:structuredClone(state.threads.get(params.threadId))};}},
- tools:{async json(name){assert.equal(name,'read_thread');return {thread:{status:{type:state.status}}};},async targetForCwd(){return {type:'projectless'};},async createChat(_target,prompt){state.creates++;if(fail)throw Error('timeout');const id=randomUUID();state.threads.set(id,{id,status:{type:'idle'},turns:[]});add(id,prompt);return id;},async tool(name,args){state.sends++;assert.equal(name,'send_message_to_thread');if(fail)throw Error('timeout');if(unrelated)state.threads.get(args.threadId).turns[0].items.push({id:randomUUID(),type:'commandExecution',command:'pwd'});if(delayEcho)state.queued.push(()=>add(args.threadId,args.prompt));else add(args.threadId,args.prompt);return {success:true};}},
+ tools:{async json(name){if(name==='list_threads')return {threads:nativeSummaryStatus===undefined?[]:[{kind:'codex',hostId:'local',id:native,status:nativeSummaryStatus,isUnread:true}]};assert.equal(name,'read_thread');return {thread:{status:{type:state.status}}};},async targetForCwd(){return {type:'projectless'};},async createChat(_target,prompt){state.creates++;if(fail)throw Error('timeout');const id=randomUUID();state.threads.set(id,{id,status:{type:'idle'},turns:[]});add(id,prompt);return id;},async tool(name,args){state.sends++;assert.equal(name,'send_message_to_thread');if(fail)throw Error('timeout');if(unrelated)state.threads.get(args.threadId).turns[0].items.push({id:randomUUID(),type:'commandExecution',command:'pwd'});if(delayEcho)state.queued.push(()=>add(args.threadId,args.prompt));else add(args.threadId,args.prompt);return {success:true};}},
  historyReader:()=>({data:[...state.threads.values()].map(t=>structuredClone(t)),nextCursor:null}),projectReader:()=>({projects:[],assignments:{}}),
  };const runtime=await createDesktopRuntime(options);
  t.after(()=>{runtime.close();rmSync(root,{recursive:true,force:true});});return {runtime,state,root,uploads,options};
@@ -36,3 +36,18 @@ test('poll emits full projected messages and one completion',async t=>{const {ru
 
 test('receipt and duplicate-delivery protection survive a companion restart',async t=>{const {runtime,state,options}=await fixture(t);const p=params();await runtime.call('turn/start',p);runtime.close();const restarted=await createDesktopRuntime(options);t.after(()=>restarted.close());await restarted.call('turn/start',p);assert.equal(state.sends,1);assert.equal((await restarted.call('thread/read',{threadId:native})).thread.turns[1].items[0].clientUserMessageId,p.clientUserMessageId);});
 test('ambiguous native receipt is never resent after a companion restart',async t=>{const {runtime,state,options}=await fixture(t,{fail:true});const p=params();await assert.rejects(runtime.call('turn/start',p),e=>e.rpcCode===-32098);runtime.close();const restarted=await createDesktopRuntime(options);t.after(()=>restarted.close());await assert.rejects(restarted.call('turn/start',p),e=>e.rpcCode===-32098);assert.equal(state.sends,1);});
+
+test('Desktop string and object statuses reach the project catalogue, events, and loaded-chat inventory', async t => {
+  for (const nativeSummaryStatus of ['active', {type:'active'}]) {
+    const {runtime}=await fixture(t,{nativeSummaryStatus});
+    const frames=[];
+    runtime.broker.addClient('fixture',frame=>frames.push(frame));
+    runtime.broker.clients.get('fixture').subscribed=true;
+    const history=await runtime.readHistory();
+    assert.deepEqual(history.data[0].status,{type:'active'});
+    assert.equal(history.data[0].isUnread,true);
+    assert.deepEqual(await runtime.call('thread/loaded/list'),{data:[native]});
+    assert.ok(frames.some(frame=>frame.message?.method==='thread/status/changed' &&
+      frame.message.params.threadId===native && frame.message.params.status.type==='active'));
+  }
+});

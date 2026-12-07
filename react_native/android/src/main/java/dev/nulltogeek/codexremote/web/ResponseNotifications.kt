@@ -20,14 +20,12 @@ import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.util.UUID
 
-/** Alerts for the existing connected session, not a background monitoring service. */
-internal class ResponseNotifications(private val activity: Activity, private val origin: String) {
-    private val preferences = activity.getSharedPreferences("response_notifications", Context.MODE_PRIVATE)
-    private val notifications = activity.getSystemService(NotificationManager::class.java)
-    private val ledger = ResponseAlertLedger(preferences.getString("seen", "").orEmpty().split('\n'))
-    private var currentScope: Pair<String, String>? = null
+/** Shared notification channels and completion receipts for the Activity and monitor. */
+internal class ResponseNotifications(private val context: Context, private val origin: String) {
+    private val preferences = context.getSharedPreferences("response_notifications", Context.MODE_PRIVATE)
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+    private var lastScope: Pair<String, String>? = null
     private var scopeObserved = false
-
     init { createChannels() }
 
     val requested: Boolean get() = preferences.getBoolean("enabled", false)
@@ -40,10 +38,23 @@ internal class ResponseNotifications(private val activity: Activity, private val
     fun permissionRequested() { preferences.edit().putBoolean("permission_asked", true).apply() }
 
     fun permissionGranted(): Boolean = Build.VERSION.SDK_INT < 33 ||
-        ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    fun canPrompt(): Boolean = Build.VERSION.SDK_INT >= 33 && !permissionGranted() &&
-        (!preferences.getBoolean("permission_asked", false) || activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+    fun canPrompt(): Boolean {
+        val activity = context as? Activity ?: return false
+        return Build.VERSION.SDK_INT >= 33 && !permissionGranted() &&
+            (!preferences.getBoolean("permission_asked", false) ||
+                activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+    }
+
+    fun canMonitor(sound: String, soundEnabled: Boolean): Boolean =
+        requested && canPost(sound, soundEnabled)
+
+    private fun canPost(sound: String, soundEnabled: Boolean): Boolean {
+        val importance = notifications.getNotificationChannel(ResponseAlertPolicy.channelId(sound, soundEnabled))?.importance
+            ?: NotificationManager.IMPORTANCE_NONE
+        return permissionGranted() && notifications.areNotificationsEnabled() && importance != NotificationManager.IMPORTANCE_NONE
+    }
 
     fun status(sound: String = "chime", soundEnabled: Boolean = true): JSONObject {
         val importance = notifications.getNotificationChannel(ResponseAlertPolicy.channelId(sound, soundEnabled))?.importance
@@ -51,16 +62,22 @@ internal class ResponseNotifications(private val activity: Activity, private val
         val appAllowed = notifications.areNotificationsEnabled()
         return JSONObject().put("supported", true).put("requested", requested)
             .put("permissionGranted", permissionGranted()).put("canPrompt", canPrompt())
-            .put("enabled", requested && permissionGranted() && appAllowed && importance != NotificationManager.IMPORTANCE_NONE)
+            .put("enabled", canMonitor(sound, soundEnabled))
             .put("channelBlocked", !appAllowed || importance < NotificationManager.IMPORTANCE_HIGH)
             .put("headsUpAllowed", appAllowed && importance >= NotificationManager.IMPORTANCE_HIGH)
     }
 
     fun updateState(state: JSONObject) {
-        val next = stateScope(state)
-        if (!scopeObserved || next != currentScope) cancelAlerts()
+        if (state.optBoolean("starting")) return
+        val scope = stateScope(state)?.takeIf { it.first == origin }
+        if (scopeObserved && scope == lastScope) return
+        lastScope = scope
         scopeObserved = true
-        currentScope = next
+        val next = scope?.let { scopeKey(it.first, it.second) }
+        val previous = preferences.getString("alert_scope", null)
+        if (previous == next && preferences.getBoolean("alert_scope_initialized", false)) return
+        cancelAlerts()
+        preferences.edit().putBoolean("alert_scope_initialized", true).putString("alert_scope", next).apply()
     }
 
     /** The caller plays manual audio only for SOUND; notification-channel audio owns POPUP. */
@@ -72,19 +89,29 @@ internal class ResponseNotifications(private val activity: Activity, private val
         val valid = ResponseAlertPolicy.validTarget(target, origin) && ResponseAlertPolicy.validToken(alert.turnId) &&
             scope != null && ResponseAlertPolicy.matches(target, scope.first, scope.second)
         if (!valid) return ResponseAlertRoute.IGNORE
-        val fresh = ledger.claim(alert.key)
-        if (fresh && !preferences.edit().putString("seen", ledger.snapshot().joinToString("\n")).commit()) {
-            // Do not replay an alert if persistence is unavailable.
-            return ResponseAlertRoute.IGNORE
+        return deliver(alert, allowManualSound = true)
+    }
+
+    fun completeInBackground(alert: ResponseAlert) {
+        if (!ResponseAlertPolicy.validTarget(alert.target, origin) ||
+            !ResponseAlertPolicy.validToken(alert.turnId) ||
+            scopeKey(alert.target.origin, alert.target.account) != preferences.getString("alert_scope", null) ||
+            !canMonitor(alert.sound, alert.soundEnabled)) return
+        deliver(alert, allowManualSound = false)
+    }
+
+    private fun deliver(alert: ResponseAlert, allowManualSound: Boolean): ResponseAlertRoute {
+        val fresh = synchronized(receiptLock) {
+            // Both the Activity and service consult the same current set before posting.
+            val ledger = ResponseAlertLedger(preferences.getString("seen", "").orEmpty().split('\n'))
+            ledger.claim(alert.key) && preferences.edit().putString("seen", ledger.snapshot().joinToString("\n")).commit()
         }
-        val channel = notifications.getNotificationChannel(ResponseAlertPolicy.channelId(alert.sound, alert.soundEnabled))
-        val canPost = permissionGranted() && notifications.areNotificationsEnabled() &&
-            channel != null && channel.importance != NotificationManager.IMPORTANCE_NONE
-        val route = ResponseAlertPolicy.route(valid, fresh, requested, canPost, alert.soundEnabled)
+        val useManualSound = allowManualSound && alert.soundEnabled
+        val route = ResponseAlertPolicy.route(true, fresh, requested, canPost(alert.sound, alert.soundEnabled), useManualSound)
         if (route != ResponseAlertRoute.POPUP) return route
         return if (post(alert.key, alert.target, "Codex response ready", alert.title.ifBlank { "Open Codex to read the response" }, alert.sound, alert.soundEnabled)) {
             ResponseAlertRoute.POPUP
-        } else if (alert.soundEnabled) ResponseAlertRoute.SOUND else ResponseAlertRoute.SILENT
+        } else if (useManualSound) ResponseAlertRoute.SOUND else ResponseAlertRoute.SILENT
     }
 
     fun preview(state: JSONObject?): Boolean {
@@ -99,6 +126,7 @@ internal class ResponseNotifications(private val activity: Activity, private val
     }
 
     fun openSettings(sound: String = "chime", soundEnabled: Boolean = true) {
+        val activity = context as? Activity ?: return
         val intent = if (notifications.areNotificationsEnabled()) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
             .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
             .putExtra(Settings.EXTRA_CHANNEL_ID, ResponseAlertPolicy.channelId(sound, soundEnabled))
@@ -119,12 +147,12 @@ internal class ResponseNotifications(private val activity: Activity, private val
 
     internal fun buildNotification(key: String, target: ResponseAlertTarget?, title: String, text: String,
                                    sound: String, soundEnabled: Boolean): android.app.Notification {
-        val intent = targetIntent(activity, target, key)
-        val tap = PendingIntent.getActivity(activity, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val public = NotificationCompat.Builder(activity, ResponseAlertPolicy.channelId(sound, soundEnabled))
+        val intent = targetIntent(context, target, key)
+        val tap = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val public = NotificationCompat.Builder(context, ResponseAlertPolicy.channelId(sound, soundEnabled))
             .setSmallIcon(R.drawable.ic_response_notification).setContentTitle("Codex response ready")
             .setContentText("Open Codex to read the response").build()
-        return NotificationCompat.Builder(activity, ResponseAlertPolicy.channelId(sound, soundEnabled))
+        return NotificationCompat.Builder(context, ResponseAlertPolicy.channelId(sound, soundEnabled))
             .setSmallIcon(R.drawable.ic_response_notification).setContentTitle(title).setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public)
@@ -149,7 +177,7 @@ internal class ResponseNotifications(private val activity: Activity, private val
             channel.group = CHANNEL_GROUP
             channel.description = "Pop-up alerts when a response finishes in the connected Codex session"
             // Named resources remain valid when numeric resource IDs change on upgrade.
-            channel.setSound(if (audible) Uri.parse("android.resource://${activity.packageName}/raw/$sound") else null, if (audible) audio else null)
+            channel.setSound(if (audible) Uri.parse("android.resource://${context.packageName}/raw/$sound") else null, if (audible) audio else null)
             channel.enableVibration(false)
             notifications.createNotificationChannel(channel)
         }
@@ -163,6 +191,9 @@ internal class ResponseNotifications(private val activity: Activity, private val
         private const val CHANNEL_GROUP = "response_popups"
         private const val TAG_PREFIX = "codex_response:"
         private const val NOTIFICATION_ID = 403
+        private val receiptLock = Any()
+
+        private fun scopeKey(origin: String, account: String) = ResponseAlertPolicy.digest(listOf(origin, account))
 
         fun stateScope(state: JSONObject): Pair<String, String>? {
             if (!state.optBoolean("signedIn")) return null

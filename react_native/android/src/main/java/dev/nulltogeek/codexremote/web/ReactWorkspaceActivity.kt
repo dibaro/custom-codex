@@ -47,6 +47,9 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private val responseNotifications by lazy { ResponseNotifications(this, origin) }
     private var notificationPermission: Promise? = null
     private var notificationTarget: ResponseAlertTarget? = null
+    private var activityResumed = false
+    private var monitorSettings: Triple<String, String, Boolean>? = null
+    private var monitorSynced = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -89,6 +92,28 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         val state = notificationState()
         return responseNotifications.status(state?.optString("responseSound", "chime") ?: "chime",
             state?.optBoolean("soundEnabled", true) ?: true)
+    }
+
+    private fun syncResponseMonitor(state: JSONObject? = notificationState(), retry: Boolean = false) {
+        if (state == null || state.optBoolean("starting")) return
+        val scope = ResponseNotifications.stateScope(state)
+        val sound = state.optString("responseSound", "chime")
+        val soundEnabled = state.optBoolean("soundEnabled", true)
+        val settings = if (scope?.first == origin && responseNotifications.requested)
+            Triple(scope.second, sound, soundEnabled) else null
+        if (!retry && monitorSynced && settings == monitorSettings) return
+        if (settings == null || !responseNotifications.canMonitor(sound, soundEnabled)) {
+            if (!monitorSynced || retry || monitorSettings != null) ResponseMonitorService.stop(this)
+            monitorSynced = true
+            monitorSettings = null
+            return
+        }
+        // A foreground service must be started while the Activity is visible.
+        if (activityResumed && (retry || settings != monitorSettings)) {
+            monitorSynced = true
+            monitorSettings = settings
+            ResponseMonitorService.start(this, settings.first, sound, soundEnabled)
+        }
     }
 
     private fun publishNotificationStatus() {
@@ -203,7 +228,9 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                     playNotificationSound(data.getString("sound"))
                 } else if (data.has("state")) {
                     latest = data.getString("state")
-                    responseNotifications.updateState(JSONObject(latest!!))
+                    val state = JSONObject(latest!!)
+                    responseNotifications.updateState(state)
+                    syncResponseMonitor(state)
                     manager.currentReactContext?.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                         ?.emit("workspaceState", latest)
                     openNotificationTarget()
@@ -263,6 +290,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                 responseNotifications.permissionRequested()
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), RESPONSE_PERMISSION)
             } else {
+                syncResponseMonitor()
                 promise.resolve(notificationStatus().toString())
                 publishNotificationStatus()
             }
@@ -372,6 +400,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == RESPONSE_PERMISSION) {
+            syncResponseMonitor(retry = true)
             notificationPermission?.resolve(notificationStatus().toString())
             notificationPermission = null
             publishNotificationStatus()
@@ -380,11 +409,17 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         manager.onHostResume(this, this)
+        syncResponseMonitor(retry = true)
         publishNotificationStatus()
         openNotificationTarget()
     }
-    override fun onPause() { manager.onHostPause(this); super.onPause() }
+    override fun onPause() {
+        activityResumed = false
+        manager.onHostPause(this)
+        super.onPause()
+    }
     @Deprecated("Android back callback")
     override fun onBackPressed() { manager.onBackPressed() }
     override fun invokeDefaultOnBackPressed() { super.onBackPressed() }

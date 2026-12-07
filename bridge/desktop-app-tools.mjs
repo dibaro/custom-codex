@@ -76,8 +76,8 @@ export function createDesktopTools({callerThreadId = process.env.CODEX_DESKTOP_C
       if (!project) throw Error('Choose a saved local Desktop project');
       return {type:'project', projectId:project.projectId, environment:{type:'local'}};
     },
-    async createChat(target, prompt, model) {
-      const result = await json('create_thread', {target, prompt, ...(model ? {model} : {})});
+    async createChat(target, prompt, model, thinking) {
+      const result = await json('create_thread', {target, prompt, ...(model ? {model} : {}), ...(thinking ? {thinking} : {})});
       if (!isThreadId(result.threadId)) throw Error('Desktop did not return a ready chat; check Desktop before retrying');
       return result.threadId;
     },

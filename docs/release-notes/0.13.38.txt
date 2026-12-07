@@ -1,0 +1,1 @@
+Show Desktop chat activity in project and recent lists, with a blue spinner and a Working label in the project list. A blue dot marks an unread reply.

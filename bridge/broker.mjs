@@ -10,7 +10,7 @@ export const HUMAN_REQUESTS = new Set([
 const PHONE_METHODS = new Set([
   'thread/list', 'thread/read', 'thread/loaded/list', 'thread/turns/list',
   'thread/items/list', 'thread/start', 'thread/resume', 'thread/fork',
-  'thread/name/set', 'thread/archive', 'thread/unarchive', 'thread/delete', 'thread/metadata/update',
+  'thread/name/set', 'thread/readState', 'thread/archive', 'thread/unarchive', 'thread/delete', 'thread/metadata/update',
   'project/update', 'project/create',
   'turn/start', 'turn/steer', 'turn/interrupt', 'model/list',
   'account/read', 'account/rateLimits/read', 'review/start',

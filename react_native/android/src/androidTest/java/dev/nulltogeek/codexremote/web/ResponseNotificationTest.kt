@@ -64,8 +64,10 @@ class ResponseNotificationTest {
                     val event = JSONObject().put("threadId", UUID.randomUUID().toString()).put("turnId", UUID.randomUUID().toString())
                         .put("origin", origin).put("account", "fixture-owner").put("title", "Fixture").put("sound", "chime").put("soundEnabled", true)
                     val first = ResponseNotifications(activity, origin)
+                    val alreadyRunning = ResponseNotifications(activity, origin)
                     assertEquals(ResponseAlertRoute.SOUND, first.complete(event, state))
                     assertEquals(ResponseAlertRoute.IGNORE, first.complete(event, state))
+                    assertEquals(ResponseAlertRoute.IGNORE, alreadyRunning.complete(event, state))
                     val restored = ResponseNotifications(activity, origin)
                     assertEquals(ResponseAlertRoute.IGNORE, restored.complete(event, state))
                     assertEquals(ResponseAlertRoute.IGNORE, restored.complete(event,

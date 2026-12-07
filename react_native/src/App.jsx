@@ -32,6 +32,7 @@ import {
 import { Entrance, Motion, speeds, useReducedMotion } from "./motion";
 import BrowserUpdate from "./BrowserUpdate";
 import Sidebar from "./Sidebar";
+import SidebarChatStatus, { chatStatusLabel } from "./SidebarChatStatus";
 import { SidebarSizer } from "./SidebarGestures";
 import Chat from "./Chat";
 import Files from "./Files";
@@ -520,8 +521,9 @@ function Workspace({ s, request, act, report }) {
               <Label variant="error">{s.catalogueError}</Label>
             )}
             {s.listing && <LoadingMark label="Loading chats" />}
-            {s.chats.map((chat) => (
-              <Card
+            {s.chats.map((chat) => {
+              const status = chatStatusLabel(chat);
+              return <Card
                 key={chat.id}
                 style={{
                   flexDirection: "row",
@@ -531,21 +533,21 @@ function Workspace({ s, request, act, report }) {
               >
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={status ? `${chat.title}, ${status}` : chat.title}
+                  accessibilityState={{ busy: !!chat.running }}
+                  aria-busy={chat.running ? true : undefined}
                   onPress={() => open(chat)}
-                  style={{ flex: 1, padding: 6 }}
+                  style={{ flex: 1, padding: 6, flexDirection: "row", alignItems: "center", gap: 8 }}
                 >
-                  <Label numberOfLines={2}>{chat.title}</Label>
-                  {(chat.pinned || chat.running || chat.pending) && (
-                    <Label variant="small">
-                      {[
-                        chat.pinned && "Pinned",
-                        chat.running && "Running",
-                        chat.pending && "Input requested",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </Label>
-                  )}
+                  <View style={{ flex: 1 }}>
+                    <Label numberOfLines={2}>{chat.title}</Label>
+                    {(chat.running || chat.pinned || chat.pending) && (
+                      <Label variant="small">
+                        {[chat.running && "Working", chat.pinned && "Pinned", chat.pending && "Input requested"].filter(Boolean).join(" · ")}
+                      </Label>
+                    )}
+                  </View>
+                  <SidebarChatStatus chat={chat} />
                 </Pressable>
                 <Button
                   quiet
@@ -554,8 +556,8 @@ function Workspace({ s, request, act, report }) {
                 >
                   •••
                 </Button>
-              </Card>
-            ))}
+              </Card>;
+            })}
             {!s.listing && !s.chats.length && (
               <Label variant="muted">No matching chats</Label>
             )}

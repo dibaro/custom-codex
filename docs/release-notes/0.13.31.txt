@@ -1,0 +1,1 @@
+Queued messages sit above the composer. Steer a queued message into the current turn, remove it, or open its options.

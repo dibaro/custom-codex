@@ -144,6 +144,7 @@ void emit() {
       'canSend': s.canSend,
       'canQueue': s.canQueue,
       'canSteer': s.canSteer,
+      'activeTurn': s.timeline.active,
       'canModel': s.canChangeModelOptions,
       'canMode': s.canChangeModeOrAccess,
       'mode': s.mode,
@@ -383,6 +384,8 @@ Future<Object?> execute(String operation, Json p) async {
       } else {
         await s.send(steer: p['steer'] == true);
       }
+    case 'steerQueued':
+      await s.steerQueuedMessage(p['id'], p['expectedTurn']);
     case 'queue':
       await s.updateQueuedMessage(p['id'], retry: p['retry'] == true);
     case 'stop':

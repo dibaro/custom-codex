@@ -471,10 +471,20 @@ class ChatRenderingTest {
                     assertTrue("The transcript should contain visible text at "+fraction, hasVisibleText(scroll))
                 }
             }
+            scenario.onActivity { activity ->
+                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                  canSteer:true,activeTurn:"t",queue:[{id:"q",text:"Queued follow-up",state:"waiting"}]}))""", null)
+            }
+            waitForLabel("Queued follow-up")
+            assertTrue("Queue row must be above the composer", location("Queued follow-up")[1] < composerTop[1])
+            onView(withContentDescription("Steer queued message")).check(matches(isEnabled()))
+            onView(withContentDescription("Queued message options")).perform(click())
+            onView(withText("Queued message")).check(matches(isDisplayed()))
+            onView(withText("Close")).perform(click())
             // Switch this synthetic conversation to an empty new-chat snapshot.
             scenario.onActivity { activity ->
                 activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
-                  selected:null,entries:[],active:false,sending:false,reading:false,older:false,
+                  selected:null,entries:[],queue:[],active:false,sending:false,reading:false,older:false,
                   connected:false,canSend:true,chatError:null,uncertain:false,mode:"codex",
                   models:[{id:"sample",displayName:"Sample model"}],model:"sample",effort:"high",efforts:["low","medium","high"],canModel:true}))""", null)
             }

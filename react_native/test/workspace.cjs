@@ -62,7 +62,7 @@ const assert = require("node:assert/strict");
     { id: "cmd", type: "commandExecution", command, aggregatedOutput: "Sample output" },
     { id: "reply", type: "agentMessage", text: historyCode + '\n\n:codex-file-citation{path="' + reportPath + '" purpose="output"}\n\n[Archive](archive.custom)' },
   ] }];
-  let wrongBoundary = true, editedTurns = 0;
+  let wrongBoundary = true, editedTurns = 0, queuedSteers = 0;
   const calls = [];
   const inboxItem = {id:"outside-recent", title:"Completed report", time:1700000000000, serial:12, unread:1};
   let peer, sequence = 0, reconnectGate, uploadGate, replayCompletion = false;
@@ -209,6 +209,15 @@ const assert = require("node:assert/strict");
         assert.equal(params.effort, "high");
         assert.equal(params.input[0].text, "Test\nmessage");
         assert.deepEqual(params.input[1], {type:"localImage",path:"/uploads/clipboard.png"});
+      }
+      if (method === "turn/steer") {
+        assert.equal(params.threadId, "new");
+        assert.equal(params.expectedTurnId, "turn1");
+        assert.equal(params.input[0].text, "Second queued prompt");
+        if (++queuedSteers === 1) {
+          ws.send(JSON.stringify({id, error:{code:-32602, message:"Steer rejected in fixture"}}));
+          return;
+        }
       }
       ws.send(JSON.stringify({ id, result }));
       if (method === "bridge/subscribe" && replayCompletion) {
@@ -719,8 +728,28 @@ const assert = require("node:assert/strict");
     await button('Queue').waitFor();
     await button('Steer').waitFor();
     await prompt.press('Enter');
-    await page.getByText('waiting · Next prompt').waitFor();
-    await button('Remove').click();
+    const tray = page.getByTestId("queue-tray");
+    await tray.getByText("Next prompt", {exact:true}).waitFor();
+    await prompt.fill("Second queued prompt");
+    await prompt.press("Enter");
+    await tray.getByText("Second queued prompt", {exact:true}).waitFor();
+    const [trayBox, composerBox] = await Promise.all([tray.boundingBox(), card.boundingBox()]);
+    assert(trayBox.y + trayBox.height <= composerBox.y + 1, "Queue belongs above the composer");
+    assert.equal(await timeline.evaluate((el) => el.contains(document.querySelector('[data-testid="queue-tray"]'))), false);
+    const secondRow = tray.getByRole("button", {name:"View queued message: Second queued prompt", exact:true}).locator("..");
+    await prompt.fill("Keep my new draft");
+    await secondRow.getByRole("button",{name:"Steer queued message"}).click();
+    await tray.getByText("Paused", {exact:true}).waitFor();
+    await secondRow.getByRole("button",{name:"Queued message options"}).click();
+    await page.getByText(/Steer rejected in fixture/).waitFor();
+    await button("Retry").click();
+    await secondRow.getByRole("button",{name:"Steer queued message"}).click();
+    await page.waitForFunction(() => workspaceSnapshot.queue.length === 1 && workspaceSnapshot.queue[0].text === "Next prompt");
+    assert.equal(queuedSteers, 2);
+    assert.equal(await prompt.inputValue(), "Keep my new draft");
+    await button("Remove queued message").click();
+    await tray.waitFor({state:"detached"});
+    await prompt.fill("");
     event('bridge/requestPending',{requestId:'q1',method:'item/tool/requestUserInput',params:{threadId:'new',questions:[{id:'choice',question:'Pick one',options:[{label:'One'}]}]}});
     await button('One').click();
     await button('Send answers').click();

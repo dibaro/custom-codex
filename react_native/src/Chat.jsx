@@ -4,6 +4,7 @@ import { FlatList, Platform, useWindowDimensions, View } from "react-native";
 import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
 import { listenForImagePaste } from "./connection";
 import useChatScroll from "./useChatScroll";
+import QueueTray from "./QueueTray";
 import NewChat from "./NewChat";
 import { AttachmentPicker, AttachmentStrip, ComposerToolbar } from "./ComposerTools";
 import { ComposerPopover } from "./ComposerPopover";
@@ -122,7 +123,8 @@ export default function Chat({ s, act, showPreview, request, report }) {
   }
 
   const [composerHeight, setComposerHeight] = useState(0);
-  const inset = s.selected?.archived ? 0 : composerHeight;
+  const hasDock = !s.selected?.archived || s.queue.length > 0;
+  const inset = hasDock ? composerHeight : 0;
   const composer = (
     <View testID="composer-card" style={{
       alignSelf:"center", width:"100%", maxWidth:760, borderRadius:21,
@@ -230,33 +232,6 @@ export default function Chat({ s, act, showPreview, request, report }) {
                       connected={s.connected}
                     />
                   ))}
-                  {s.queue.map((q) => (
-                    <View key={q.id}>
-                      {q.inFlight && <LoadingMark size={20} label="Sending queued message" />}
-                      <Label>
-                        {q.state} · {q.text}
-                      </Label>
-                      {!!q.detail && <Label variant="muted">{q.detail}</Label>}
-                      <Row>
-                        {q.state !== "waiting" && (
-                          <Button
-                            disabled={q.inFlight}
-                            onPress={() =>
-                              chatAct("queue", { id: q.id, retry: true })
-                            }
-                          >
-                            Retry
-                          </Button>
-                        )}
-                        <Button
-                          disabled={q.inFlight}
-                          onPress={() => chatAct("queue", { id: q.id })}
-                        >
-                          Remove
-                        </Button>
-                      </Row>
-                    </View>
-                  ))}
                   {!!s.chatError && <Label variant="error">{s.chatError}</Label>}
                   {s.uncertain && (
                     <Button onPress={() => chatAct("ack")}>
@@ -272,10 +247,13 @@ export default function Chat({ s, act, showPreview, request, report }) {
                   Latest message ↓
                 </Button>
               )}
-              {!s.selected?.archived && (
+              {hasDock && (
                 <View pointerEvents="box-none" onLayout={e => setComposerHeight(e.nativeEvent.layout.height)}
                   style={{ paddingHorizontal: compact ? 8 : 20, paddingBottom: compact ? 8 : 12 }}>
-                  {composer}
+                  {s.queue.length > 0 && <QueueTray messages={s.queue} canSteer={s.canSteer}
+                    steer={id => chatAct("steerQueued", {id, expectedTurn:s.activeTurn})}
+                    update={(id, retry = false) => chatAct("queue", {id, retry})} />}
+                  {!s.selected?.archived && composer}
                 </View>
               )}
             </View>

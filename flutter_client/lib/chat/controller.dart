@@ -1685,11 +1685,47 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  Future<QueuedMessage?> _claimQueued(String scope, String thread, String id, {bool firstOnly = false}) async {
+    QueuedMessage? claim;
+    final changed = await _updateQueue(scope, (messages) {
+      final index = messages.indexWhere((m) => m.thread == thread && (firstOnly || m.id == id));
+      if (index < 0 || messages[index].id != id || messages[index].state != 'waiting') return false;
+      final sending = messages[index].withState('sending');
+      messages[index] = sending;
+      claim = sending;
+      return true;
+    });
+    return changed ? claim : null;
+  }
+
+  Future<void> steerQueuedMessage(String id, String expectedTurn) async {
+    final scope = _scope, session = _session, thread = threadId;
+    bool available() => _session == session && threadId == thread && canSteer && timeline.active == expectedTurn;
+    if (!available()) throw const BridgeException('This turn is no longer available to steer.');
+    final claim = await _claimQueued(scope, thread, id);
+    if (claim == null) return;
+    if (!available()) {
+      await _finishQueued(scope, claim, claim.withState('waiting'));
+      _scheduleQueue();
+      return;
+    }
+    try {
+      await _sendInput(claim.input, expectedTurn: expectedTurn);
+    } catch (error) {
+      final rejected = error is BridgeRpcException;
+      await _finishQueued(scope, claim, claim.withState(rejected ? 'paused' : 'uncertain',
+          rejected ? _describe(error) : const AmbiguousDelivery().message));
+      return;
+    }
+    await _finishQueued(scope, claim, null);
+    _scheduleQueue();
+  }
+
   Future<void> updateQueuedMessage(String id, {required bool retry}) async {
     try {
-      final session = _session;
+      final session = _session, thread = threadId;
       final updated = await _updateQueue(_scope, (messages) {
-        final index = messages.indexWhere((message) => message.id == id);
+        final index = messages.indexWhere((message) => message.id == id && message.thread == thread);
         if (index < 0 || messages[index].inFlight) return false;
         if (retry) {
           messages[index] = messages[index].withState('waiting');
@@ -1735,7 +1771,7 @@ class ChatController extends ChangeNotifier {
           continue;
         final local = 'queue:${candidate.id}';
         var attempted = false;
-        var claimed = false;
+        QueuedMessage? claim;
         var acknowledged = false;
         try {
           final ready = await _readyThread(id, candidate.options, current);
@@ -1747,18 +1783,8 @@ class ChatController extends ChangeNotifier {
               _pausedQueueThreads.contains(id) ||
               (threadId == id && active))
             continue;
-          claimed = await _updateQueue(scope, (messages) {
-            final index = messages.indexWhere(
-              (message) => message.thread == id,
-            );
-            if (index < 0 ||
-                messages[index].id != candidate.id ||
-                messages[index].state != 'waiting')
-              return false;
-            messages[index] = messages[index].withState('sending');
-            return true;
-          });
-          if (!claimed) continue;
+          claim = await _claimQueued(scope, id, candidate.id, firstOnly: true);
+          if (claim == null) continue;
           if (!current() ||
               sending ||
               stopping ||
@@ -1767,8 +1793,8 @@ class ChatController extends ChangeNotifier {
               (threadId == id && active)) {
             await _finishQueued(
               scope,
-              candidate,
-              candidate.withState('waiting'),
+              claim,
+              claim.withState('waiting'),
             );
             continue;
           }
@@ -1786,7 +1812,7 @@ class ChatController extends ChangeNotifier {
           acknowledged = true;
           if (_session == session && threadId == id)
             _acceptMessage(local, result, '');
-          await _finishQueued(scope, candidate, null);
+          await _finishQueued(scope, claim, null);
         } catch (error) {
           if (acknowledged) {
             if (_session == session)
@@ -1801,18 +1827,18 @@ class ChatController extends ChangeNotifier {
               timeline.discardMessage(local);
             }
           }
-          if (claimed || current()) {
+          if (claim != null || current()) {
             try {
               await _finishQueued(
                 scope,
-                candidate,
+                claim ?? candidate,
                 candidate.withState(
                   unknown ? 'uncertain' : 'paused',
                   unknown
                       ? const AmbiguousDelivery().message
                       : _describe(error),
                 ),
-                wasClaimed: claimed,
+                wasClaimed: claim != null,
               );
             } catch (_) {
               if (_session == session)
@@ -1846,7 +1872,8 @@ class ChatController extends ChangeNotifier {
         (message) => message.id == candidate.id,
       );
       if (index < 0 ||
-          messages[index].state != (wasClaimed ? 'sending' : 'waiting'))
+          messages[index].state != (wasClaimed ? 'sending' : 'waiting') ||
+          (wasClaimed && messages[index].started != candidate.started))
         return false;
       if (replacement == null) {
         messages.removeAt(index);

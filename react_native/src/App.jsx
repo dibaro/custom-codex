@@ -402,6 +402,11 @@ function Workspace({ s, request, act, report }) {
                   </Button>
                 ))}
               </Row>
+              <Row style={{ justifyContent:"space-between" }}>
+                <Label>Auto-scroll live replies</Label>
+                <Switch accessibilityLabel="Auto-scroll live replies" value={s.followLive !== false}
+                  onValueChange={value => act("followLive", {value})} />
+              </Row>
               <Label variant="small">Animation speed</Label>
               <Row>
                 {Object.keys(speeds).map((value) => (

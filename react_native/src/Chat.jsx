@@ -36,7 +36,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
     }
   }
   const lastVersion = useRef(s.composerVersion);
-  const { displayedEntries, scrollProps, showLatest, jumpToLatest } = useChatScroll(s.entries);
+  const { displayedEntries, scrollProps, showLatest, jumpToLatest } = useChatScroll(s.entries, s.active && !s.reading, s.followLive !== false);
   useEffect(() => {
     if (lastVersion.current !== s.composerVersion) {
       lastVersion.current = s.composerVersion;

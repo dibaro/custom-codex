@@ -292,30 +292,66 @@ class ChatRenderingTest {
                 val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip
                 assertEquals("const greeting = 'hello';", clip?.getItemAt(0)?.text?.toString())
             }
-            var beforeGrowth = 0
-            scenario.onActivity { activity ->
-                beforeGrowth = timeline.scrollY
-                activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
-                    motion:"slow", active:true, entries:[{...workspaceSnapshot.entries[0], streaming:true,
-                    text:"Streaming a long reply.\n\n".repeat(50)}]}))""", null)
+            fun growLiveReply(lines: Int) {
+                scenario.onActivity { activity ->
+                    activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                        motion:"slow", active:true, entries:[{...workspaceSnapshot.entries[0], streaming:true,
+                        text:"Streaming a long reply.\n\n".repeat($lines)}]}))""", null)
+                }
             }
-            val growthDeadline = SystemClock.elapsedRealtime() + 5000
-            var overflow = false
-            while (!overflow && SystemClock.elapsedRealtime() < growthDeadline) {
+            fun waitForLiveEnd() {
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    var reached = false
+                    scenario.onActivity {
+                        val end = timeline.getChildAt(0).height - timeline.height
+                        reached = end > 100 && end - timeline.scrollY <= 2
+                    }
+                    if (reached) return
+                    SystemClock.sleep(40)
+                }
+                fail("Live reply should reach the bottom")
+            }
+            growLiveReply(50)
+            waitForLiveEnd()
+            // Drag on the transcript, including the native gesture that interrupts following.
+            val location = IntArray(2)
+            scenario.onActivity { timeline.getLocationOnScreen(location) }
+            val x = location[0] + timeline.width / 2
+            val from = location[1] + timeline.height / 4
+            val to = location[1] + timeline.height / 2
+            val shell = InstrumentationRegistry.getInstrumentation().uiAutomation
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                shell.executeShellCommand("input swipe $x $from $x $to 650")
+            ).use { it.readBytes() }
+            val pauseDeadline = SystemClock.elapsedRealtime() + 5000
+            var paused = false
+            while (!paused && SystemClock.elapsedRealtime() < pauseDeadline) {
                 scenario.onActivity { activity ->
                     val labels = mutableListOf<CharSequence>()
                     collectText(activity.window.decorView, labels)
-                    overflow = timeline.getChildAt(0).height - timeline.height > 100 &&
-                        labels.any { it.toString() == "Latest message ↓" }
+                    paused = labels.any { it.toString() == "Latest message ↓" }
                 }
-                if (!overflow) SystemClock.sleep(40)
+                if (!paused) SystemClock.sleep(40)
             }
-            assertTrue("The reply must extend past the viewport", overflow)
-            onView(withText("Latest message ↓")).check(matches(isDisplayed()))
-            scenario.onActivity { assertEquals("Streaming moved the viewport", beforeGrowth, timeline.scrollY) }
+            assertTrue("Dragging up the history should pause following", paused)
+            var readingOffset = 0
+            var oldHeight = 0
+            scenario.onActivity {
+                readingOffset = timeline.scrollY
+                oldHeight = timeline.getChildAt(0).height
+            }
+            growLiveReply(70)
+            val deadline = SystemClock.elapsedRealtime() + 5000
+            var grown = false
+            while (!grown && SystemClock.elapsedRealtime() < deadline) {
+                scenario.onActivity { grown = timeline.getChildAt(0).height > oldHeight + 50 }
+                if (!grown) SystemClock.sleep(40)
+            }
+            assertTrue("The live reply should continue while reading", grown)
+            scenario.onActivity { assertEquals("Streaming moved the reading position", readingOffset, timeline.scrollY) }
             onView(withText("Latest message ↓")).perform(click())
-            scenario.onActivity { assertTrue("Manual jump should reach the end",
-                timeline.getChildAt(0).height - timeline.height - timeline.scrollY <= 2) }
+            waitForLiveEnd()
             scenario.onActivity { activity ->
                 activity.web.evaluateJavascript("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, active:false,
                     entries:[{id:"user",turn:"t",type:"userMessage",text:"Select a word here"},

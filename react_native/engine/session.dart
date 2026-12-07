@@ -24,6 +24,7 @@ final session = ChatController();
 const soundChoices = ['chime', 'bell', 'ripple', 'marimba', 'spark'];
 String responseSound = 'chime';
 bool soundEnabled = true;
+bool followLive = true;
 String theme = 'binance';
 String motion = 'fast';
 const sidebarSections = ['projects', 'recent'];
@@ -110,6 +111,7 @@ void emit() {
       'notice': s.notice,
       'theme': theme,
       'motion': motion,
+      'followLive': followLive,
       'soundChoices': soundChoices,
       'responseSound': responseSound,
       'soundEnabled': soundEnabled,
@@ -264,6 +266,10 @@ Future<Object?> execute(String operation, Json p) async {
       soundEnabled = p['value'] as bool;
       emit();
       await DeviceStore.put('device', 'soundEnabled', soundEnabled.toString());
+    case 'followLive':
+      followLive = p['value'] as bool;
+      emit();
+      await DeviceStore.put('device', 'followLive', followLive.toString());
     case 'previewSound':
       playWorkspaceSound(responseSound.toJS);
     case 'motion':
@@ -537,9 +543,11 @@ Future<void> startSession() async {
     final stored = await Future.wait([
       DeviceStore.value('device', 'responseSound'),
       DeviceStore.value('device', 'soundEnabled'),
+      DeviceStore.value('device', 'followLive'),
     ]);
     if (soundChoices.contains(stored.first)) responseSound = stored.first!;
-    soundEnabled = stored.last != 'false';
+    soundEnabled = stored[1] != 'false';
+    followLive = stored[2] != 'false';
   } catch (_) {
     // Use the defaults when device storage is unavailable.
   }

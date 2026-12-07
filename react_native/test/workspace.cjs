@@ -689,12 +689,17 @@ const assert = require("node:assert/strict");
     const atBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop < 2;
     const latest = button('Latest message ↓');
     const position = () => timeline.evaluate(el => el.scrollTop);
-    async function growReply(text) {
+    async function growReply(text, following = true) {
       const previous = await timeline.evaluate(el => ({offset: el.scrollTop, height: el.scrollHeight}));
       delta(text);
       await page.waitForFunction(({el, height}) => el.scrollHeight > height + 20, {el: timeline, height: previous.height});
-      await latest.waitFor();
-      assert(Math.abs(await position() - previous.offset) < 2, 'Streaming moved the viewport');
+      if (following) {
+        await page.waitForFunction(atBottom, timeline);
+      } else {
+        await latest.waitFor();
+        await page.waitForTimeout(380);
+        assert(Math.abs(await position() - previous.offset) < 2, "Streaming moved the reading position");
+      }
     }
     const card = page.getByTestId("composer-card");
     for (const width of [1600, 360]) {
@@ -711,8 +716,6 @@ const assert = require("node:assert/strict");
       }
     }
     await growReply("\n\n" + "A line of the live reply.\n\n".repeat(32));
-    await latest.click();
-    await page.waitForFunction(atBottom, timeline);
     const lastAction = await button("Copy answer").last().boundingBox();
     assert(lastAction.y + lastAction.height <= (await card.boundingBox()).y,
       "The final message action must scroll clear of the floating composer");
@@ -723,7 +726,13 @@ const assert = require("node:assert/strict");
     await page.mouse.wheel(0, -320);
     await page.waitForFunction(({el, before}) => el.scrollTop < before - 100, {el: timeline, before: beforeWheel});
     await page.emulateMedia({reducedMotion: 'reduce'});
-    await growReply("Another line while reading.\n\n".repeat(8));
+    await growReply("Another line while reading.\n\n".repeat(8), false);
+    await latest.click();
+    await page.waitForFunction(atBottom, timeline);
+    await growReply("Following the live reply again.\n\n".repeat(8));
+    await page.evaluate(() => codexDispatch("followLive", {value:false}));
+    await growReply("Manual scrolling only.\n\n".repeat(8), false);
+    await page.evaluate(() => codexDispatch("followLive", {value:true}));
     await page.getByLabel('Message Codex').fill('Next prompt');
     await button('Queue').waitFor();
     await button('Steer').waitFor();
@@ -923,6 +932,8 @@ const assert = require("node:assert/strict");
     await page.waitForFunction(() => workspaceSnapshot.connected);
     complete("after-replay", "completed");
     await heard();
+    await page.getByRole("switch", {name:"Auto-scroll live replies"}).click();
+    await page.waitForFunction(() => workspaceSnapshot.followLive === false);
     const soundSwitch = page.getByRole("switch", {name:"Sound when a response finishes"});
     await soundSwitch.click();
     await page.waitForFunction(() => workspaceSnapshot.soundEnabled === false);
@@ -938,7 +949,7 @@ const assert = require("node:assert/strict");
     await page.reload();
     await button("Open navigation").click();
     await button("Settings").click();
-    await page.waitForFunction(() => workspaceSnapshot.theme === 'binance' && workspaceSnapshot.motion === 'very fast' && workspaceSnapshot.responseSound === 'spark' && workspaceSnapshot.soundEnabled === false);
+    await page.waitForFunction(() => workspaceSnapshot.theme === 'binance' && workspaceSnapshot.motion === 'very fast' && workspaceSnapshot.followLive === false && workspaceSnapshot.responseSound === 'spark' && workspaceSnapshot.soundEnabled === false);
     await button("Open navigation").click();
     await button("Inbox (1)").click();
     await button("Completed report, unread reply").click();

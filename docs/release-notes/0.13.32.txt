@@ -1,0 +1,1 @@
+Live replies scroll smoothly when you are at the bottom. Scroll up to pause, or turn off auto-scroll in Settings under Appearance.

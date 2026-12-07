@@ -387,7 +387,10 @@ class ChatRenderingTest {
             onView(withContentDescription("Edited message")).check(matches(withText("Select a word here")))
             onView(withText("Cancel")).perform(click())
             for ((button, expected) in listOf("Copy message" to "Select a word here", "Copy command" to "git status", "Copy answer" to "Here is **your answer**.")) {
-                if (button == "Copy command") onView(withContentDescription("Command · git status")).perform(click())
+                if (button == "Copy command") {
+                    onView(withContentDescription("Execution details")).perform(click())
+                    onView(withContentDescription("Command · git status")).perform(click())
+                }
                 onView(withContentDescription(button)).perform(click())
                 scenario.onActivity { activity ->
                     val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip
@@ -693,7 +696,12 @@ class ChatRenderingTest {
             onView(withContentDescription("Recent chats")).perform(click())
             recentChat.check(matches(isDisplayed()))
             settings.check(matches(isCompletelyDisplayed())).perform(click())
-            onView(withText("Appearance")).check(matches(isDisplayed()))
+            onView(withText("New chat defaults")).check(matches(isDisplayed()))
+            onView(withContentDescription("Model default, Server default")).perform(click())
+            onView(withText("Default model")).check(matches(isDisplayed()))
+            onView(withText("Close")).perform(click())
+            onView(withContentDescription("Reasoning default, Model default")).check(matches(isDisplayed()))
+            onView(withContentDescription("Access default, Host policy")).check(matches(isDisplayed()))
         }
     }
 }

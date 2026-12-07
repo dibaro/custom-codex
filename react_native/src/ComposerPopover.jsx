@@ -58,7 +58,7 @@ function EffortSlider({ levels, value, fallback, disabled, apply }) {
   </View>;
 }
 
-function Choice({ label, detail, selected, disabled, onPress, color }) {
+export function Choice({ label, detail, selected, disabled, onPress, color }) {
   const c = useColors();
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected,disabled}} disabled={disabled} onPress={onPress}
     style={({hovered,pressed}) => ({minHeight:36,paddingVertical:6,paddingHorizontal:9,borderRadius:8,

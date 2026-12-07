@@ -25,6 +25,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.core.content.FileProvider;
+import dev.nulltogeek.codexremote.config.ServerOrigin;
 
 import java.io.File;
 import java.io.IOException;
@@ -32,8 +33,8 @@ import java.util.ArrayList;
 import java.util.concurrent.TimeUnit;
 
 public class WorkspaceActivity extends Activity {
-    private static final String HOST = "codex.geeksun.ir";
-    private static final String WORKSPACE = "https://" + HOST + "/";
+    private static final ServerOrigin SERVER = ServerOrigin.parse(BuildConfig.CODEX_SERVER_ORIGIN);
+    private static final String WORKSPACE = SERVER.value() + "/";
     private static final int PICK_FILES = 10;
     private static final int CAPTURE_PHOTO = 12;
     private static final int CAPTURE_GRANTS =
@@ -112,6 +113,8 @@ public class WorkspaceActivity extends Activity {
     }
 
     protected void pageReady(String url) { }
+    protected final String configuredServerOrigin() { return SERVER.value(); }
+    protected final String configuredSessionDocument(String html) { return SERVER.sessionDocument(html); }
     protected boolean allowNavigation(Uri uri) { return true; }
     protected WebResourceResponse workspaceResource(WebResourceRequest request) { return null; }
 
@@ -139,8 +142,7 @@ public class WorkspaceActivity extends Activity {
     }
 
     static boolean trustedOrigin(Uri uri) {
-        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost())
-                && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null;
+        return uri != null && SERVER.matches(uri.toString());
     }
 
     private void openPicker(boolean images, boolean multiple) {

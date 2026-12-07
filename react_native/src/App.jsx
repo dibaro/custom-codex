@@ -845,7 +845,7 @@ function Workspace({ s, request, act, report }) {
             (menu.error ? (
               <Label variant="error">{menu.error}</Label>
             ) : menu.manifest ? (
-              <ApkDownload manifest={menu.manifest} />
+              <ApkDownload manifest={menu.manifest} serverOrigin={s.serverOrigin} />
             ) : (
               <LoadingMark label="Checking for updates" />
             ))}

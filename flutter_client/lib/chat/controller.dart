@@ -1189,9 +1189,12 @@ class ChatController extends ChangeNotifier {
     Json options,
     String model,
     String effort,
+    String local,
   ) => call('turn/start', {
     'threadId': id,
     'input': input,
+    if (capabilities['clientMessageReceipts'] == true)
+      'clientUserMessageId': local.split(':').last,
     ...options,
     if (model.isNotEmpty) 'model': model,
     if (effort.isNotEmpty) 'effort': effort,
@@ -1549,6 +1552,7 @@ class ChatController extends ChangeNotifier {
           options,
           effectiveModel,
           chosenEffort,
+          local,
         );
       }
       if (consumeDraft) _saveDraft(scope, id, '');
@@ -1808,6 +1812,7 @@ class ChatController extends ChangeNotifier {
             candidate.options,
             _resolvedModel(candidate.model, ready),
             candidate.effort,
+            local,
           );
           acknowledged = true;
           if (_session == session && threadId == id)

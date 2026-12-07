@@ -12,6 +12,7 @@ import {
 
 import { LoadingMark } from "./BrandMark";
 import { Entrance } from "./motion";
+import { plainText, textDirection } from "./textDirection";
 
 export const Colors = createContext({});
 export const useColors = () => useContext(Colors);
@@ -67,6 +68,7 @@ export function palette(choice, scheme) {
 }
 export function Label({ children, variant, style, ...rest }) {
   const c = useColors();
+  const direction = textDirection(plainText(children), variant === "mono");
   const variants = {
     title: { fontSize: 26, fontWeight: "700" },
     heading: { fontSize: 18, fontWeight: "600" },
@@ -84,6 +86,8 @@ export function Label({ children, variant, style, ...rest }) {
       {...rest}
       style={[
         { color: c.ink, fontSize: 15, lineHeight: 22 },
+        direction,
+        ...(Platform.OS === "web" ? [{ direction: direction.writingDirection, unicodeBidi: "isolate" }] : []),
         variants[variant],
         style,
       ]}
@@ -138,6 +142,7 @@ export function Button({
           fontWeight: "600",
           fontSize: 14,
           color: primary ? c.onAccent : c.ink,
+          ...textDirection(plainText(children)),
         }}
       >
         {children}
@@ -168,6 +173,8 @@ export function Field({ label, multiline, style, ...rest }) {
           paddingHorizontal: 13,
           paddingVertical: 10,
           textAlignVertical: multiline ? "top" : "center",
+          ...textDirection(rest.value || rest.placeholder || label),
+          ...(Platform.OS === "web" && { direction: textDirection(rest.value || rest.placeholder || label).writingDirection }),
         },
         style,
       ]}

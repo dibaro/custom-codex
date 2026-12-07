@@ -200,7 +200,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     const { broker, codexHome, backendPid, backendVersion, runtimeMode, liveProjects = () => [], uploadDirectory } = context;
     const downloadLink = req.method === 'GET' && req.url.startsWith('/v1/chat-file?');
     if (downloadLink || (['/v1/files', '/v1/chat-file'].includes(req.url) && req.method === 'POST')) {
-      if (runtimeMode !== 'standalone') { req.resume(); return reply(404, { error: 'Project files require the standalone server.' }); }
+      if (!['standalone','desktop-companion'].includes(runtimeMode)) { req.resume(); return reply(404, { error: 'Project files require the standalone server.' }); }
       const key = session?.userId ?? 'owner', count = filesInFlight.get(key) ?? 0;
       if (count >= 2 || totalFiles >= 8) { req.resume(); return reply(429, { error: 'Wait for current file operations to finish.' }); }
       filesInFlight.set(key, count + 1); totalFiles++;
@@ -240,7 +240,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     }
     if (req.url === '/v1/host') return reply(200, { name: hostname(), backendPid, backendVersion,
       user: session?.user, bridgeVersion: '2', runtimeMode, codexHome, configFile: join(codexHome, 'config.toml'), ready: broker.ready, epoch: broker.epoch,
-      capabilities: { chatFiles: runtimeMode === 'standalone', projectFiles: runtimeMode === 'standalone', userManagement: session?.user?.role === 'admin', userDeletion: session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: 20 * 1024 * 1024, mobileModes: ['codex', 'chat'], accessModes: context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
+      capabilities: { clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: 20 * 1024 * 1024, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
       initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
     if (req.url === '/v1/projects') {
       try { return reply(200, context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects())); }
@@ -264,6 +264,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     const send = message => {
       if (!authorized(req)) { peer.close(1008, 'Please sign in again'); return; }
       if (peer.bufferedAmount > 4 * 1024 * 1024) { peer.close(1013, 'Slow client: reconnect and refresh'); return; }
+      if (context.runtimeMode === 'desktop-companion' && message?.error?.code === -32098) { peer.close(1011, 'Delivery uncertain: refresh before retrying'); return; }
       if (peer.readyState === peer.OPEN) peer.send(JSON.stringify(message));
     };
     broker.addClient(id, send); send({ type: 'hello', ...broker.snapshot() });

@@ -12,9 +12,9 @@ const assert = require("node:assert/strict");
     errors = [];
   page.on("pageerror", (e) => {
     errors.push(e.message);
-    console.error(e.message);
+    console.error(e.stack || e.message);
   });
-  const dir = path.resolve(__dirname, "../build/web");
+  const dir = path.resolve(process.env.WORKSPACE_TEST_WEB_DIR || path.join(__dirname, "../build/web"));
   const apk = Buffer.from("signed package fixture");
   const apkHash = require("node:crypto").createHash("sha256").update(apk).digest("hex");
   await page.addInitScript(() => {
@@ -509,6 +509,9 @@ const assert = require("node:assert/strict");
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
     }
     assert.equal(await page.getByText("Sample output", {exact:true}).count(), 0);
+    assert.equal(await button("Execution details").getAttribute("aria-expanded"), "false");
+    assert.equal(await button("Command · " + command).count(), 0);
+    await button("Execution details").click();
     await button("Command · " + command).click();
     await button("Copy command").click();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), command);
@@ -641,7 +644,8 @@ const assert = require("node:assert/strict");
       workspaceSnapshot?.selected?.id === "new",
     );
     event('turn/started',{threadId:'new',turn:{id:'turn1',status:'inProgress'}});
-    const waiting = page.getByRole("progressbar", { name: "Waiting for Codex" });
+    const waiting = page.getByRole("progressbar", { name: "Codex is working" });
+    await page.getByText("Codex is working…", {exact:true}).waitFor();
     await waiting.waitFor();
     const waitingDot = waiting.getByTestId("live-dot");
     await waitingDot.waitFor();
@@ -649,12 +653,12 @@ const assert = require("node:assert/strict");
     assert.equal(await waiting.locator("img").count(), 0);
     const transform = await waiting.evaluate(el => getComputedStyle(el).transform);
     await page.waitForFunction(initial => {
-      const logo = document.querySelector('[aria-label="Waiting for Codex"]');
+      const logo = document.querySelector('[aria-label="Codex is working"]');
       return logo && getComputedStyle(logo).transform !== initial;
     }, transform);
     await page.emulateMedia({reducedMotion: "reduce"});
     await page.waitForFunction(() => {
-      const logo = document.querySelector('[aria-label="Waiting for Codex"]');
+      const logo = document.querySelector('[aria-label="Codex is working"]');
       return logo && getComputedStyle(logo).transform === "none";
     });
     const shellEvent = (method, item) => event(method, {threadId:"new", turnId:"turn1", item});
@@ -662,23 +666,39 @@ const assert = require("node:assert/strict");
     const secondCommand = {id:"two", type:"commandExecution", command:"git diff"};
     shellEvent("item/started", {...firstCommand, status:"inProgress"});
     shellEvent("item/started", {...secondCommand, status:"inProgress"});
+    await button("Execution details").waitFor();
+    assert.equal(await button("Execution details").getAttribute("aria-expanded"), "false");
+    assert.equal(await button("Running · npm test").count(), 0);
+    await button("Execution details").click();
+    assert.equal(await button("Execution details").getAttribute("aria-expanded"), "true");
+    shellEvent("item/completed", {id:"thought", type:"reasoning", summary:["Planning the next check"]});
+    await page.getByText("Execution details · 3", {exact:true}).waitFor();
+    assert.equal(await button("Execution details").getAttribute("aria-expanded"), "true");
     await button("Running · npm test").click();
     event("item/commandExecution/outputDelta", {threadId:"new", turnId:"turn1", itemId:"one", delta:"Test output"});
     event("item/commandExecution/outputDelta", {threadId:"new", turnId:"turn1", itemId:"two", delta:"Diff output"});
     await page.getByRole("dialog").getByText("Test output", {exact:true}).waitFor();
     assert.equal(await page.getByText("Diff output", {exact:true}).count(), 0);
+    await button("Close").click();
     shellEvent("item/completed", {...firstCommand, status:"failed", exitCode:1, aggregatedOutput:"Test output"});
+    // Failures stay visible even when the remaining execution group is closed.
+    await button("Failed · npm test").click();
     await page.getByText("Failed · Exit 1", {exact:true}).waitFor();
     await button("Close").click();
+    assert.equal(await button("Execution details").getAttribute("aria-expanded"), "true");
     shellEvent("item/completed", {...secondCommand, status:"completed", exitCode:0, aggregatedOutput:"Diff output"});
     await button("Completed · git diff").click();
     await page.getByRole("dialog").getByText("Diff output", {exact:true}).waitFor();
     assert.equal(await page.getByText("Test output", {exact:true}).count(), 0);
     await button("Close").click();
+    await button("Execution details").click();
+    assert.equal(await button("Completed · git diff").count(), 0);
+    assert.equal(await button("Failed · npm test").count(), 1);
+    await page.getByText("Codex is working…", {exact:true}).waitFor();
     event('item/agentMessage/delta',{threadId:'new',turnId:'turn1',itemId:'live',delta:'Streaming reply'});
     await page.getByText('Streaming reply',{exact:true}).first().waitFor();
     await page.getByTestId('live-cursor').waitFor();
-    await waiting.waitFor({state: 'detached'});
+    await waiting.waitFor(); // Work stays visible while reply text streams.
     await page.getByLabel("Live response", {exact:true}).waitFor();
     await page.emulateMedia({reducedMotion: 'no-preference'});
     const timeline = await page.getByTestId('live-cursor').evaluateHandle(cursor => {
@@ -783,6 +803,24 @@ const assert = require("node:assert/strict");
     await prompt.fill("");
     await prompt.press("Control+v");
     assert.equal(await prompt.inputValue(), "Ordinary pasted text");
+    const beforeRtl = await page.evaluate(() => workspaceSnapshot);
+    await page.evaluate(() => receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+      entries:[
+        {id:"rtl-user",type:"userMessage",text:"پیام فارسی با Codex",turn:"rtl"},
+        {id:"rtl-command",type:"commandExecution",command:"npm test",turn:"rtl",status:"completed"},
+        {id:"rtl-thought",type:"reasoning",text:"بررسی نتیجه",turn:"rtl"},
+        {id:"rtl-reply",type:"agentMessage",text:"English ابتدای متن\n\n- مورد فارسی با `npm test`\n\n```sh\nprintf 'سلام'\n```",turn:"rtl"},
+      ],active:true,draft:"Codex شروع متن",composerVersion:workspaceSnapshot.composerVersion+1,
+    })));
+    await page.getByText("پیام فارسی با Codex",{exact:true}).waitFor();
+    assert.equal(await page.getByText("پیام فارسی با Codex",{exact:true}).evaluate(el => getComputedStyle(el).direction), "rtl");
+    assert.equal(await page.getByText("English ابتدای متن",{exact:true}).evaluate(el => getComputedStyle(el).direction), "rtl");
+    assert.equal(await page.getByText("npm test",{exact:true}).evaluate(el => getComputedStyle(el).direction), "ltr");
+    assert.equal(await page.getByText("printf 'سلام'",{exact:true}).evaluate(el => getComputedStyle(el).direction), "ltr");
+    assert.equal(await prompt.evaluate(el => getComputedStyle(el).direction), "rtl");
+    assert.equal(await button("Execution details").getAttribute("aria-expanded"), "false");
+    if (process.env.WORKSPACE_TEST_SCREENSHOT) await page.screenshot({path:process.env.WORKSPACE_TEST_SCREENSHOT});
+    await page.evaluate(s => receiveWorkspaceState(JSON.stringify(s)), beforeRtl);
     // One tap on Latest must reach the real last row, including when an active,
     // already-loaded page mixes tall replies with many short command rows.
     const beforeBusyHistory = await page.evaluate(() => workspaceSnapshot);

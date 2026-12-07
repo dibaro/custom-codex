@@ -1,5 +1,5 @@
 import { LiveDot, LoadingMark } from "./BrandMark";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, useWindowDimensions, View } from "react-native";
 import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
 import { listenForImagePaste } from "./connection";
@@ -8,7 +8,8 @@ import QueueTray from "./QueueTray";
 import NewChat from "./NewChat";
 import { AttachmentPicker, AttachmentStrip, ComposerToolbar } from "./ComposerTools";
 import { ComposerPopover } from "./ComposerPopover";
-import { Message, Request } from "./messages";
+import { ExecutionGroup, Message, Request } from "./messages";
+import { transcriptRows } from "./transcript";
 
 function MessageSeparator() {
   return <View style={{ height: 10 }} />;
@@ -36,7 +37,9 @@ export default function Chat({ s, act, showPreview, request, report }) {
     }
   }
   const lastVersion = useRef(s.composerVersion);
-  const { displayedEntries, scrollProps, showLatest, jumpToLatest } = useChatScroll(s.entries, s.active && !s.reading, s.followLive !== false);
+  const rows = useMemo(() => transcriptRows(s.entries), [s.entries]);
+  const [openGroups, setOpenGroups] = useState({});
+  const { displayedEntries, scrollProps, showLatest, jumpToLatest } = useChatScroll(rows, s.active && !s.reading, s.followLive !== false);
   useEffect(() => {
     if (lastVersion.current !== s.composerVersion) {
       lastVersion.current = s.composerVersion;
@@ -198,7 +201,12 @@ export default function Chat({ s, act, showPreview, request, report }) {
                   )}
                 </>
               }
-              renderItem={({ item }) => (
+              renderItem={({ item }) => item.type === "executionGroup" ? (
+                <ExecutionGroup entry={item} threadId={s.selected?.id} act={chatAct} preview={showPreview}
+                  expanded={!!openGroups[(s.selected?.id || "") + ":" + item.id]}
+                  toggle={() => { const key = (s.selected?.id || "") + ":" + item.id;
+                    setOpenGroups(current => ({ ...current, [key]: !current[key] })); }} />
+              ) : (
                 <Message
                   entry={item}
                   threadId={s.selected?.id}
@@ -219,11 +227,6 @@ export default function Chat({ s, act, showPreview, request, report }) {
               )}
               ListFooterComponent={
                 <View style={{ gap: 7 }}>
-                  {s.connected && s.active && !s.sending && !s.reading && !s.stopping &&
-                    !s.uncertain && !s.chatError && !s.pending.length &&
-                    !s.entries.some(e => e.type === "agentMessage" && e.streaming) && (
-                      <LiveDot pulse label="Waiting for Codex" style={{ alignSelf:"flex-start", marginStart:6, marginVertical:14 }} />
-                    )}
                   {s.pending.map((r) => (
                     <Request
                       key={r.requestId}
@@ -253,6 +256,12 @@ export default function Chat({ s, act, showPreview, request, report }) {
                   {s.queue.length > 0 && <QueueTray messages={s.queue} canSteer={s.canSteer}
                     steer={id => chatAct("steerQueued", {id, expectedTurn:s.activeTurn})}
                     update={(id, retry = false) => chatAct("queue", {id, retry})} />}
+                  {s.connected && s.active && !s.stopping && !s.uncertain && (
+                    <View testID="working-status" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 5, gap: 8 }}>
+                      <LiveDot pulse label="Codex is working" />
+                      <Label variant="small">Codex is working…</Label>
+                    </View>
+                  )}
                   {!s.selected?.archived && composer}
                 </View>
               )}

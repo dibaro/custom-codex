@@ -36,6 +36,7 @@ import { SidebarSizer } from "./SidebarGestures";
 import Chat from "./Chat";
 import Files from "./Files";
 import ApkDownload from "./ApkDownload";
+import ResponseNotificationSettings from "./ResponseNotificationSettings";
 
 function Login({ s, act }) {
   const c = useColors(),
@@ -132,6 +133,14 @@ function Workspace({ s, request, act, report }) {
       G("Conversation");
     }
   }, [s.selected?.id]);
+  const openedNotification = useRef(s.notificationOpenVersion || 0);
+  useEffect(() => {
+    if ((s.notificationOpenVersion || 0) !== openedNotification.current) {
+      openedNotification.current = s.notificationOpenVersion || 0;
+      restore.current = false;
+      M(null); D(false); G("Conversation");
+    }
+  }, [s.notificationOpenVersion]);
   useEffect(() => () => clearTimeout(timer.current), []);
   function cancelSearch() {
     clearTimeout(timer.current);
@@ -422,6 +431,7 @@ function Workspace({ s, request, act, report }) {
             </Card>
             <Card>
               <Label variant="heading">Notifications</Label>
+              <ResponseNotificationSettings sound={s.responseSound} soundEnabled={s.soundEnabled} />
               <Row style={{ justifyContent:"space-between" }}>
                 <Label>Sound when a response finishes</Label>
                 <Switch accessibilityLabel="Sound when a response finishes" value={s.soundEnabled !== false}

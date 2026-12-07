@@ -55,7 +55,7 @@ Both Android Web and React Native modules accept:
 
 The default remains `https://codex.geeksun.ir`. The value must be a canonical HTTPS origin with no credentials, path, query or fragment. Navigation, session URL, explicit WebSocket CSP, APK updates and download links use the selected origin. TLS checks remain enabled. Use the same signing key to upgrade an existing installation, and increment `versionCode` before publishing a new APK. No private origin or signing key belongs in the repository.
 
-The React Native client still has the existing inbox/completion sounds; this PR does not add a background Android notification service. Test actual device background behavior separately before promising system notifications.
+The React Native client supports opt-in [Android response pop-ups](android-response-popups.md) through its existing live session. This does not add a background Android notification service; delivery while the app is suspended or force-stopped is not provided.
 
 ## Validation
 

@@ -23,6 +23,7 @@ class ChatController extends ChangeNotifier {
   int _replayThrough = 0;
   final _notifiedTurns = <(String, String)>{};
   void Function()? onResponseCompleted;
+  void Function(Json completion)? onResponseReady;
   List<Json> inbox = [];
   int inboxUnread = 0;
   int? inboxNext;
@@ -620,12 +621,19 @@ class ChatController extends ChangeNotifier {
     }
     final id = str(params['threadId']);
     if (method == 'turn/completed' && connected && sequence > _replayThrough &&
-        id.isNotEmpty && onResponseCompleted != null) {
+        id.isNotEmpty && (onResponseCompleted != null || onResponseReady != null)) {
       final turn = object(params['turn']);
       final turnId = str(turn['id']);
       if (turn['status'] == 'completed' && turnId.isNotEmpty && _notifiedTurns.add((id, turnId))) {
         if (_notifiedTurns.length > 256) _notifiedTurns.remove(_notifiedTurns.first);
-        onResponseCompleted!();
+        final chat = [if (selected != null) selected!, ...chats, ...recentChats]
+            .where((row) => row['id'] == id).firstOrNull;
+        // A notification surface must never prevent history/queue updates.
+        try { onResponseReady?.call({
+          'threadId': id, 'turnId': turnId,
+          'title': chat == null ? 'Codex response' : threadTitle(chat),
+        }); } catch (_) {}
+        try { onResponseCompleted?.call(); } catch (_) {}
       }
     }
     final activityChanged =

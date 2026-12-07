@@ -1,0 +1,1 @@
+Opt in to Android response pop-ups with the selected completion sound. Android permission and channel settings are visible in Notifications, with a test alert. Tapping an alert opens its chat only on the matching server/account. Replayed completions do not produce duplicate alerts or sounds.

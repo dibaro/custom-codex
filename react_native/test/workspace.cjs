@@ -941,6 +941,12 @@ const assert = require("node:assert/strict");
     await button("Settings").click();
     await page.evaluate(() => {
       window.playedTones = [];
+      window.completedResponses = [];
+      const notify = window.notifyWorkspaceCompletion;
+      window.notifyWorkspaceCompletion = raw => {
+        window.completedResponses.push(JSON.parse(raw));
+        return notify(raw);
+      };
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function(...args) {
         window.playedTones.push(this.buffer.duration);
@@ -974,14 +980,21 @@ const assert = require("node:assert/strict");
     await page.waitForFunction(() => workspaceSnapshot.connected);
     complete("after-replay", "completed");
     await heard();
+    const responses = await page.evaluate(() => window.completedResponses);
+    assert.deepEqual(responses.map(item => item.turnId), ["done", "another", "after-replay"]);
+    assert(responses.every(item => item.threadId === "background-chat" && item.sound === "spark" && item.soundEnabled === true));
+    assert.equal(responses[0].origin, new URL(page.url()).origin);
+    assert.equal(responses[0].account, await page.evaluate(() => workspaceSnapshot.accountId ?? workspaceSnapshot.username));
     await page.getByRole("switch", {name:"Auto-scroll live replies"}).click();
     await page.waitForFunction(() => workspaceSnapshot.followLive === false);
     const soundSwitch = page.getByRole("switch", {name:"Sound when a response finishes"});
     await soundSwitch.click();
     await page.waitForFunction(() => workspaceSnapshot.soundEnabled === false);
     complete("muted", "completed");
+    await page.waitForFunction(() => window.completedResponses.at(-1)?.turnId === "muted");
     await button("Preview sound").click();
     await heard();
+    assert.equal(await page.evaluate(() => window.completedResponses.at(-1).soundEnabled), false);
     await button("Binance").click();
     await page.waitForFunction(() => workspaceSnapshot.theme === "binance");
     for (const speed of ["Slow","Normal","Fast","Very fast"]) {
@@ -1003,6 +1016,21 @@ const assert = require("node:assert/strict");
     await page.reload();
     await page.getByText("Update available", {exact: true}).waitFor();
     await button("Later").click();
+    await button("Open navigation").click();
+    await button("Settings").click();
+    const target = {id:"11111111-1111-4111-8111-111111111111", origin:new URL(page.url()).origin,
+      account:await page.evaluate(() => workspaceSnapshot.accountId ?? workspaceSnapshot.username)};
+    const previousSelection = await page.evaluate(() => workspaceSnapshot.selected?.id);
+    for (const changed of [{account:"different"}, {origin:"https://other.example"}, {id:"../../wrong"}]) {
+      const rejected = await page.evaluate(async params => {
+        try { await window.codexDispatch("openNotification", params); return false; } catch { return true; }
+      }, {...target,...changed});
+      assert.equal(rejected,true);
+      assert.equal(await page.evaluate(() => workspaceSnapshot.selected?.id),previousSelection);
+    }
+    await page.evaluate(params => window.codexDispatch("openNotification", params), target);
+    await page.waitForFunction(id => workspaceSnapshot.selected?.id === id && !workspaceSnapshot.reading, target.id);
+    await page.getByLabel("Message Codex", {exact:true}).waitFor();
     await button("Open navigation").click();
     await button("Settings").click();
     await button("Sign out").click();

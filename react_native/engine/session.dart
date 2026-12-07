@@ -13,6 +13,8 @@ import 'package:uuid/uuid.dart';
 
 @JS('playWorkspaceSound')
 external void playWorkspaceSound(JSString name);
+@JS('notifyWorkspaceCompletion')
+external void notifyWorkspaceCompletion(JSString json);
 @JS('receiveWorkspaceState')
 external void publish(JSString json);
 @JS('workspaceCommand')
@@ -25,6 +27,7 @@ const soundChoices = ['chime', 'bell', 'ripple', 'marimba', 'spark'];
 String responseSound = 'chime';
 bool soundEnabled = true;
 bool followLive = true;
+int notificationOpenVersion = 0;
 String theme = 'binance';
 String motion = 'fast';
 const sidebarSections = ['projects', 'recent'];
@@ -116,6 +119,7 @@ void emit() {
       'soundChoices': soundChoices,
       'responseSound': responseSound,
       'soundEnabled': soundEnabled,
+      'notificationOpenVersion': notificationOpenVersion,
       'sidebarExpanded': sidebarExpanded,
       'sidebarLayout': sidebarLayout,
       'projects': s.projects,
@@ -352,6 +356,16 @@ Future<Object?> execute(String operation, Json p) async {
       if (serial != null && s.signedIn && identical(s.bridge, api) && s.threadId == id && s.chatError == null && !s.reading) {
         await s.call('bridge/readInbox', {'threadId':id, 'serial':serial});
       }
+    case 'openNotification':
+      final id = str(p['id']);
+      if (!s.signedIn || !s.connected || p['origin'] != s.bridge.origin ||
+          p['account'] != (s.user?['id'] ?? s.username) ||
+          !RegExp(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$', caseSensitive: false).hasMatch(id)) {
+        throw StateError('Reconnect to the matching account to open this notification.');
+      }
+      notificationOpenVersion++;
+      emit();
+      await s.openChat({'id': id});
     case 'pin':
       final c = chat();
       await s.setPinned(c, !s.isPinned(c));
@@ -553,8 +567,15 @@ Future<void> startSession() async {
     // Use the defaults when device storage is unavailable.
   }
 
-  session.onResponseCompleted = () {
-    if (soundEnabled) playWorkspaceSound(responseSound.toJS);
+  session.onResponseReady = (completion) {
+    notifyWorkspaceCompletion(jsonEncode({
+      ...completion,
+      'origin': session.bridge.origin,
+      'account': session.user?['id'] ?? session.username,
+      'sound': responseSound,
+      'soundEnabled': soundEnabled,
+      'nativeAndroid': Bridge.androidWebView,
+    }).toJS);
   };
   await session.start();
 }

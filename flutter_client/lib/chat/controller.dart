@@ -2027,6 +2027,7 @@ class ChatController extends ChangeNotifier {
     Future<Uint8List> download(String itemId) async => (await api.request(
       'POST',
       '/v1/chat-file',
+      timeout: const Duration(minutes: 15),
       body: {
         'threadId': current,
         'itemId': itemId,

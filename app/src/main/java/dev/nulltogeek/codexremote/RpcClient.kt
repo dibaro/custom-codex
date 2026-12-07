@@ -228,16 +228,19 @@ class RpcClient(private val connectTimeoutMillis: Long = 20000, private val requ
             if (!it.isSuccessful) throw IOException(when(it.code) {
                 403 -> "This output is outside your workspace or is no longer attached to this reply."
                 404 -> "This output is no longer available on the server. Ask Codex to recreate it."
-                413 -> "Chat downloads support files up to 8 MB."
+                413 -> "Chat downloads support files up to 100 MB."
                 else -> "Could not load this output (HTTP ${it.code}). Tap Retry."
             })
+            val limit = if (publicImage) 8 * 1024 * 1024 else 100 * 1024 * 1024
+            val sizeError = if (publicImage) "Image preview is too large." else "Chat downloads support files up to 100 MB."
             val body = it.body ?: throw IOException("The server returned an empty download.")
-            require(body.contentLength() <= 8 * 1024 * 1024) { "Chat downloads support files up to 8 MB." }
+            require(body.contentLength() <= limit) { sizeError }
+            if (body.contentLength() >= 0) return@awaitParsed body.bytes()
             body.byteStream().use { input ->
                 val output = java.io.ByteArrayOutputStream(); val chunk = ByteArray(32768)
                 while (true) {
                     val count = input.read(chunk); if (count < 0) break
-                    require(output.size() + count <= 8 * 1024 * 1024) { "Chat downloads support files up to 8 MB." }
+                    require(output.size() + count <= limit) { sizeError }
                     output.write(chunk, 0, count)
                 }
                 output.toByteArray()

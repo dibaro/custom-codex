@@ -9,6 +9,8 @@ import time
 import uuid
 
 MAX_FILE = 256 * 1024
+MAX_DOWNLOAD = 100 * 1024 * 1024
+DOWNLOAD_CHUNK = 2 * 1024 * 1024
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -135,13 +137,18 @@ def operation(request):
                     info = os.fstat(fd)
                     if not stat.S_ISREG(info.st_mode):
                         raise Failure(415, 'Only regular files can be downloaded.')
-                    if info.st_size > 8 * 1024 * 1024:
-                        raise Failure(413, 'Chat downloads support files up to 8 MB.')
-                    with os.fdopen(fd, 'rb', closefd=False) as stream:
-                        data = stream.read(8 * 1024 * 1024 + 1)
-                    if len(data) > 8 * 1024 * 1024:
-                        raise Failure(413, 'Chat downloads support files up to 8 MB.')
-                    return {'data': base64.b64encode(data).decode('ascii'), 'name': values[-1]}
+                    if info.st_size > MAX_DOWNLOAD:
+                        raise Failure(413, 'Chat downloads support files up to 100 MB.')
+                    def file_version(st):
+                        return f'{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_ctime_ns}:{st.st_mtime_ns}'
+                    version = file_version(info)
+                    offset = request.get('offset', 0)
+                    if offset > info.st_size or request.get('version', version) != version:
+                        raise Failure(409, 'This file changed during download. Try again.')
+                    data = os.pread(fd, min(DOWNLOAD_CHUNK, info.st_size - offset), offset)
+                    if len(data) != min(DOWNLOAD_CHUNK, info.st_size - offset) or file_version(os.fstat(fd)) != version:
+                        raise Failure(409, 'This file changed during download. Try again.')
+                    return {'data': base64.b64encode(data).decode('ascii'), 'version': version, 'size': info.st_size}
                 finally:
                     os.close(fd)
             data, text, info = file_bytes(parent, values[-1])

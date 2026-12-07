@@ -76,6 +76,18 @@ export async function chatFile(context, input, byHash = false) {
     root = [context.workspaceRoot, '/tmp', context.codexHome + '/artifacts'].find(root => path.startsWith(root + '/'));
     if (!root) throw failure(403, 'This file is outside your private workspace.');
   }
-  const result = await executeFileOperation(context, { action: 'download', root, boundary: root, path: posix.relative(root, path) });
-  return { bytes: Buffer.from(result.data, 'base64'), name: result.name };
+  const request = { action: 'download', root, boundary: root, path: posix.relative(root, path) };
+  const first = await executeFileOperation(context, request);
+  async function* chunks() {
+    let part = first;
+    let offset = 0;
+    while (offset < first.size) {
+      const bytes = Buffer.from(part.data, 'base64');
+      if (!bytes.length || offset + bytes.length > first.size) throw failure(503, 'Incomplete file download.');
+      yield bytes;
+      offset += bytes.length;
+      if (offset < first.size) part = await executeFileOperation(context, { ...request, offset, version: first.version });
+    }
+  }
+  return { name: posix.basename(path), size: first.size, chunks: chunks() };
 }

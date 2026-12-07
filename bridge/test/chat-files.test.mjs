@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { outputCitations } from '../output-citations.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, symlinkSync, rmSync, truncateSync, createReadStream, appendFileSync } from 'node:fs';
+import { buffer } from 'node:stream/consumers';
+import { createHost } from '../host.mjs';
+import { Broker } from '../broker.mjs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chatFile, chatFileReferences, localChatPath } from '../chat-files.mjs';
@@ -23,8 +28,8 @@ test('only files referenced by the requested assistant reply can be downloaded',
   const thread = { cwd: root, turns: [{ id: 'turn', items: [{ id: 'reply', type: 'agentMessage', text: '![Generated](image.png) [Report](report.pdf) [Link](link)' }] }] };
   const context = { call: async (_method, params) => { if (params.threadId !== 'mine') throw Error('Unknown thread'); return { thread }; } };
   const input = { threadId: 'mine', turnId: 'turn', itemId: 'reply', source: 'image.png' };
-  assert.deepEqual((await chatFile(context, input)).bytes, bytes);
-  assert.equal((await chatFile(context, { ...input, source: 'report.pdf' })).bytes.toString(), '%PDF-fixture');
+  assert.deepEqual(await buffer((await chatFile(context, input)).chunks), bytes);
+  assert.equal((await buffer((await chatFile(context, { ...input, source: 'report.pdf' })).chunks)).toString(), '%PDF-fixture');
   await assert.rejects(chatFile(context, { ...input, source: '/etc/passwd' }), { status: 403 });
   await assert.rejects(chatFile(context, { ...input, threadId: 'other-user' }), { status: 404 });
   await assert.rejects(chatFile(context, { ...input, itemId: 'other' }), { status: 403 });
@@ -32,7 +37,7 @@ test('only files referenced by the requested assistant reply can be downloaded',
 });
 test('native generated images and paginated replies are supported; oversized outputs are rejected', async t => {
   const root = mkdtempSync(join(tmpdir(), 'chat-image-')); t.after(() => rmSync(root, { recursive: true, force: true }));
-  const path = join(root, 'generated.png'); writeFileSync(path, Buffer.alloc(8 * 1024 * 1024 + 1));
+  const path = join(root, 'generated.png'); writeFileSync(path, ''); truncateSync(path, 100 * 1024 * 1024 + 1);
   const context = { call: async method => method === 'thread/read' ? { thread: { cwd: root, historyMode: 'paginated' } } :
     { data: [{ turnId: 'turn', item: { id: 'image', type: 'imageGeneration', savedPath: path } }] } };
   const input = { threadId: 'thread', turnId: 'turn', itemId: 'image', source: path };
@@ -54,10 +59,50 @@ test('output citations download literal filenames in the original assistant item
   const context = {call:async () => ({thread:{cwd:root, turns:[{id:'turn',items:[item]}]}})};
   const ids = {threadId:'thread', turnId:'turn', itemId:'item'};
   const file = createHash('sha256').update(name).digest('hex');
-  assert.deepEqual(await chatFile(context, {...ids, source:name}), {bytes:data, name});
-  assert.deepEqual(await chatFile(context, {...ids, file}, true), {bytes:data, name});
+  for (const result of [await chatFile(context, {...ids, source:name}), await chatFile(context, {...ids, file}, true)]) {
+    assert.equal(result.name, name);
+    assert.deepEqual(await buffer(result.chunks), data);
+  }
   await assert.rejects(chatFile(context, {...ids, source:'example.pdf'}), {status:403});
   await assert.rejects(chatFile(context, {...ids, file:'0'.repeat(64)}, true), {status:403});
   item.type = 'userMessage';
   await assert.rejects(chatFile(context, {...ids, file}, true), {status:403});
+});
+
+test('authenticated private chat download streams exactly 100 MB within the runtime frame limit', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'chat-large-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const path = join(root, 'large.bin'), size = 100 * 1024 * 1024;
+  writeFileSync(path, 'start');
+  truncateSync(path, size - 3);
+  appendFileSync(path, 'end');
+  async function digest(stream) {
+    const hash = createHash('sha256');
+    for await (const part of stream) hash.update(part);
+    return hash.digest('hex');
+  }
+  const broker = new Broker({upstream:() => {}, desktop:() => {}});
+  const thread = {cwd:root, turns:[{id:'turn', items:[{id:'item', type:'agentMessage', text:'[File](large.bin)'}]}]};
+  const run = promisify(execFile);
+  const context = {broker, runtimeMode:'standalone', workspaceRoot:root, call:async (method, args) => {
+    if (method === 'thread/read') return {thread};
+    assert.equal(method, 'command/exec');
+    assert.equal(args.cwd, root);
+    const {stdout} = await run(args.command[0], args.command.slice(1), {cwd:root, maxBuffer:args.outputBytesCap});
+    assert.ok(stdout.length < 4 * 1024 * 1024);
+    return {exitCode:0, stdout};
+  }};
+  const host = createHost({broker, token:'fixture', port:0, resolveRuntime:async () => context});
+  await host.listen(); t.after(() => host.close());
+  const file = createHash('sha256').update('large.bin').digest('hex');
+  const url = 'http://127.0.0.1:' + host.server.address().port + '/v1/chat-file?threadId=t&turnId=turn&itemId=item&file=' + file;
+  const headers = {Authorization:'Bearer fixture'};
+  const response = await fetch(url, {headers});
+  assert.equal(response.status, 200);
+  assert.equal(Number(response.headers.get('content-length')), size);
+  assert.equal(await digest(response.body), await digest(createReadStream(path)));
+  appendFileSync(path, '!');
+  const tooLarge = await fetch(url, {headers});
+  assert.equal(tooLarge.status, 413);
+  assert.match((await tooLarge.json()).error, /100 MB/);
 });

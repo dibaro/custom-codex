@@ -1,1 +1,1 @@
-Continue local Codex Desktop chats through the optional owner-only companion. Stable message receipts prevent duplicate phone bubbles, native project membership includes worktree chats, and Desktop work status stays visible. Execution details are grouped per turn; Persian and mixed text use RTL with LTR code. Reconnect on returning to the app without resending messages. Android builds can select their own HTTPS server while preserving the default installation.
+Download chat files up to 100 MB on Android and the web.

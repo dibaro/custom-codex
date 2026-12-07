@@ -63,7 +63,8 @@ class WorkspaceFiles(private val activity: Activity, private val web: WebView, s
                 val name = meta.getString("name").substringAfterLast('/').substringAfterLast('\\')
                     .filter { it.code >= 32 && it.code != 127 }.trim().take(180)
                 val size = meta.getInt("size")
-                require(name.isNotEmpty() && name != "." && name != ".." && size in 0..20 * 1024 * 1024) { "Invalid file." }
+                require(name.isNotEmpty() && name != "." && name != "..") { "Invalid file." }
+                require(size in 0..100 * 1024 * 1024) { "Chat downloads support files up to 100 MB." }
                 val mime = meta.optString("mime").takeIf { Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+").matches(it) } ?: "application/octet-stream"
                 val directory = File(root, UUID.randomUUID().toString())
                 val file = File(directory, name)

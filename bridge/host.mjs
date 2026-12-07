@@ -1,3 +1,4 @@
+import { pipeline } from 'node:stream/promises';
 import { createServer } from 'node:http';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
@@ -209,9 +210,9 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
         if (downloadLink || req.url === '/v1/chat-file') {
           const file = await chatFile(context, input, downloadLink);
           if (!authorized(req)) return reply(401, { error: 'Authentication required' });
-          res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.bytes.length,
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.size,
             'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name), 'X-Content-Type-Options': 'nosniff' });
-          res.end(file.bytes); return;
+          await pipeline(file.chunks, res); return;
         }
         const catalogue = context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects());
         if (!authorized(req)) return reply(401, { error: 'Authentication required' });

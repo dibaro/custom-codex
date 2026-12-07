@@ -35,9 +35,39 @@ import Sidebar from "./Sidebar";
 import SidebarChatStatus, { chatStatusLabel } from "./SidebarChatStatus";
 import { SidebarSizer } from "./SidebarGestures";
 import Chat from "./Chat";
+import { accessChoices, Choice } from "./ComposerPopover";
 import Files from "./Files";
 import ApkDownload from "./ApkDownload";
 import ResponseNotificationSettings from "./ResponseNotificationSettings";
+
+function ChatDefaults({ s, act }) {
+  const [field, setField] = useState(null);
+  const defaults = s.chatDefaults || { model:"", effort:"", access:"host" };
+  const titles = { model:"Model", effort:"Reasoning", access:"Access" };
+  const options = {
+    model:[["", "Server default"], ...s.models.map(m => [m.id || m.model, m.displayName || m.model || m.id])],
+    effort:[["", "Model default"], ...(s.defaultEffortLevels || []).map(level => [level, level[0].toUpperCase() + level.slice(1)])],
+    access:s.accessModes.map(id => [id, ...(accessChoices[id] || [id])]),
+  };
+  return <Card>
+    <Label variant="heading">New chat defaults</Label>
+    {Object.entries(titles).map(([key, title]) => {
+      const value = options[key].find(([id]) => id === defaults[key])?.[1] || options[key][0]?.[1];
+      return <Pressable key={key} accessibilityRole="button" accessibilityLabel={title + " default, " + value}
+        onPress={() => setField(key)} style={{minHeight:44, flexDirection:"row", alignItems:"center", gap:12}}>
+        <Label style={{flex:1}}>{title}</Label>
+        <Label variant="muted" numberOfLines={1} style={{flexShrink:1}}>{value} ›</Label>
+      </Pressable>;
+    })}
+    {field && <Sheet dock title={"Default " + titles[field].toLowerCase()} close={() => setField(null)}>
+      {options[field].map(([id, label, detail]) => <Choice key={id} label={label} detail={detail}
+        selected={defaults[field] === id} onPress={() => {
+          act("chatDefault", {field, value:id});
+          setField(null);
+        }}/>)}
+    </Sheet>}
+  </Card>;
+}
 
 function Login({ s, act }) {
   const c = useColors(),
@@ -399,6 +429,7 @@ function Workspace({ s, request, act, report }) {
                 <Button onPress={() => M({ type: "logout" })}>Sign out</Button>
               </Row>
             </Card>
+            <ChatDefaults s={s} act={act} />
             <Card>
               <Label variant="heading">Appearance</Label>
               <Row>

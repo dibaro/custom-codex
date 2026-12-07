@@ -86,6 +86,7 @@ class ChatController extends ChangeNotifier {
       : 'host';
   Timeline timeline = Timeline();
   String mode = 'codex';
+  Json _chatDefaults = {}, _draftOverrides = {};
   String search = '', model = '', effort = '', access = 'host';
   String? projectId, nextPage;
   String draft = '';
@@ -218,24 +219,71 @@ class ChatController extends ChangeNotifier {
     if (projectId == null) return true;
     return (projectFor(chat, projects, assignments) ?? '') == projectId;
   }).toList();
+  Json? _findModel(String id) => models.where((entry) => id.isEmpty
+      ? entry['isDefault'] == true
+      : entry['id'] == id || entry['model'] == id).firstOrNull;
+
   Json? get _effortModel {
     final id = effectiveModel;
-    if (id.isNotEmpty) {
-      return models
-          .where((entry) => entry['id'] == id || entry['model'] == id)
-          .firstOrNull;
-    }
-    return selected == null
-        ? models.where((entry) => entry['isDefault'] == true).firstOrNull
-        : null;
+    return selected != null && id.isEmpty ? null : _findModel(id);
   }
 
-  String get defaultEffort => str(_effortModel?['defaultReasoningEffort']);
-  List<String> get efforts => [
-    for (final item in rows(_effortModel?['supportedReasoningEfforts']))
+  List<String> _levels(Json? entry) => [
+    for (final item in rows(entry?['supportedReasoningEfforts']))
       if (str(item['reasoningEffort'] ?? item['effort']).isNotEmpty)
         str(item['reasoningEffort'] ?? item['effort']),
   ];
+  String get defaultEffort => str(_effortModel?['defaultReasoningEffort']);
+  List<String> get efforts => _levels(_effortModel);
+  String get preferredModel {
+    final id = str(_chatDefaults['model']);
+    return _findModel(id) == null ? '' : id;
+  }
+  List<String> get preferredLevels => _levels(_findModel(preferredModel));
+  String get preferredEffort => preferredModel == str(_chatDefaults['model']) &&
+      preferredLevels.contains(_chatDefaults['effort']) ? str(_chatDefaults['effort']) : '';
+  String get preferredAccess => accessModes.contains(_chatDefaults['access'])
+      ? str(_chatDefaults['access']) : 'host';
+
+  static Json _decodeOptions(String? raw) {
+    try {
+      return raw == null ? {} : object(jsonDecode(raw));
+    } on FormatException {
+      return {};
+    }
+  }
+
+  Future<void> setChatDefault(String field, String value) async {
+    final scope = _scope, session = _session;
+    if (scope.isEmpty || !signedIn) throw const SessionExpired();
+    while (true) {
+      final raw = await DeviceStore.value(scope, 'chatDefaults');
+      if (_session != session) throw const SessionExpired();
+      final options = _decodeOptions(raw);
+      switch (field) {
+        case 'model':
+          if (value.isNotEmpty && _findModel(value) == null) throw const BridgeException('Choose an available model.');
+          if (!_levels(_findModel(value)).contains(options['effort'])) options.remove('effort');
+        case 'effort':
+          if (value.isNotEmpty && !_levels(_findModel(str(options['model']))).contains(value)) {
+            throw const BridgeException('Choose a reasoning level supported by the default model.');
+          }
+        case 'access':
+          if (!accessModes.contains(value)) throw const BridgeException('Choose an available access policy.');
+        default:
+          throw const BridgeException('Unknown chat default.');
+      }
+      options[field] = value;
+      if (!await DeviceStore.compare(scope, 'chatDefaults', raw, jsonEncode(options))) continue;
+      if (_session == session) {
+        _chatDefaults = options;
+        if (selected == null) _applyDraftOptions();
+        _change();
+      }
+      return;
+    }
+  }
+
   String get _draftId =>
       threadId.isNotEmpty ? threadId : 'new:${projectId ?? ''}';
   Bridge get bridge => _bridge!;
@@ -294,9 +342,13 @@ class ChatController extends ChangeNotifier {
     final identity = object(host['user']);
     if (str(identity['id']).isEmpty)
       throw const BridgeException('The server did not return an account.');
+    final scope = '${api.origin}:${identity['id']}';
+    final defaults = await DeviceStore.value(scope, 'chatDefaults').catchError((Object _) => null);
+    if (_disposed || _bridge != api) return;
+    _chatDefaults = _decodeOptions(defaults);
+    _scope = scope;
     user = identity;
     capabilities = object(host['capabilities']);
-    final scope = _scope = '${api.origin}:${identity['id']}';
     final session = ++_session, selection = _selection;
     final saveSession = DeviceStore.saveSession(
       api.origin,
@@ -377,6 +429,7 @@ class ChatController extends ChangeNotifier {
     projects = chats = models = attachments = recentChats = [];
     assignments = capabilities = {};
     _pinOverrides = {};
+    _chatDefaults = {};
     _runningTurns.clear();
     _activityEventsDuringSync = null;
     _resetChatOptions();
@@ -440,12 +493,17 @@ class ChatController extends ChangeNotifier {
         _sequence = (subscribed['sequence'] as int?) ?? 0;
       }
       _replacePending(rows(subscribed['pendingRequests']));
+      final needsDefaults = str(_chatDefaults['model']).isNotEmpty || str(_chatDefaults['effort']).isNotEmpty;
+      if (needsDefaults) {
+        await _loadModels(rpc, connection);
+        if (_connection != connection || _disposed) return;
+      }
       connected = true;
       _connecting = false;
       _retry = 0;
       _change();
       unawaited(_syncRunningChats(rpc, connection));
-      unawaited(_loadModels(rpc, connection));
+      if (!needsDefaults) unawaited(_loadModels(rpc, connection));
       if (threadId.isNotEmpty) {
         unawaited(openChat(selected!, preserveComposer: true));
       } else if (_restoreSelection == _selection && _restoreThread != null) {
@@ -504,6 +562,7 @@ class ChatController extends ChangeNotifier {
       models = rows(
         response['data'],
       ).where((model) => model['hidden'] != true).toList();
+      if (selected == null) _applyDraftOptions();
       _change();
     } catch (_) {
       /* The host default remains available. */
@@ -965,28 +1024,35 @@ class ChatController extends ChangeNotifier {
         id != _draftId)
       return;
     _loadingOptions = false;
-    Json options = {};
-    if (savedOptions != null) {
-      try {
-        options = object(jsonDecode(savedOptions));
-      } on FormatException {
-        // Use the current chat policy for unreadable local settings.
-      }
-    }
+    final options = _decodeOptions(savedOptions);
     mode = (options['mode'] ?? savedMode) == 'chat' ? 'chat' : 'codex';
-    model = str(options['model']);
-    effort = str(options['effort']);
-    final savedAccess = str(options['access']);
-    access = accessModes.contains(savedAccess) ? savedAccess : 'host';
+    if (selected == null) {
+      _draftOverrides = options;
+      _applyDraftOptions();
+    } else {
+      model = str(options['model']);
+      effort = str(options['effort']);
+      access = accessModes.contains(options['access']) ? str(options['access']) : 'host';
+    }
     if (draft.isEmpty) draft = saved ?? '';
     composerVersion++;
     _change();
   }
 
+  void _applyDraftOptions() {
+    model = str(_draftOverrides['model'] ?? preferredModel);
+    final level = str(_draftOverrides['effort'] ?? preferredEffort);
+    effort = models.isEmpty || efforts.contains(level) ? level : '';
+    final policy = _draftOverrides['access'] ?? preferredAccess;
+    access = accessModes.contains(policy) ? str(policy) : 'host';
+  }
+
   void _resetChatOptions() {
+    _draftOverrides = {};
     mode = 'codex';
     model = effort = '';
     access = 'host';
+    if (selected == null) _applyDraftOptions();
   }
 
   void _saveChatOptions(String id) {
@@ -995,7 +1061,7 @@ class ChatController extends ChangeNotifier {
       DeviceStore.put(
         _scope,
         'options:$id',
-        jsonEncode({
+        jsonEncode(selected == null ? {..._draftOverrides, 'mode':mode} : {
           'mode': mode,
           'model': model,
           'effort': effort,
@@ -2180,6 +2246,7 @@ class ChatController extends ChangeNotifier {
 
   void chooseModel(String value) {
     if (!canChangeModelOptions || value == model) return;
+    if (selected == null) _draftOverrides.addAll({'model':value, 'effort':''});
     model = value;
     effort = '';
     _saveChatOptions(_draftId);
@@ -2190,6 +2257,7 @@ class ChatController extends ChangeNotifier {
     if (!canChangeModelOptions ||
         (value.isNotEmpty && !efforts.contains(value)))
       return;
+    if (selected == null) _draftOverrides['effort'] = value;
     effort = value;
     _saveChatOptions(_draftId);
     _change();
@@ -2200,6 +2268,7 @@ class ChatController extends ChangeNotifier {
         mode == 'chat' ||
         !accessModes.contains(value))
       return;
+    if (selected == null) _draftOverrides['access'] = value;
     access = value;
     _saveChatOptions(_draftId);
     _change();

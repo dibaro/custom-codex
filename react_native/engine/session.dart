@@ -191,6 +191,8 @@ void emit() {
       'mode': s.mode,
       'access': s.effectiveAccess,
       'accessModes': s.accessModes,
+      'chatDefaults': {'model':s.preferredModel, 'effort':s.preferredEffort, 'access':s.preferredAccess},
+      'defaultEffortLevels': s.preferredLevels,
       'model': s.desktopDirectFollowups ? s.effectiveModel : s.model,
       'models': s.models,
       'effort': s.desktopDirectFollowups ? s.effectiveEffort : s.effort,
@@ -449,6 +451,8 @@ Future<Object?> execute(String operation, Json p) async {
       s.acknowledgeHistory();
     case 'mode':
       s.chooseMode(p['value']);
+    case 'chatDefault':
+      await s.setChatDefault(p['field'], p['value']);
     case 'model':
       s.chooseModel(p['value']);
     case 'effort':

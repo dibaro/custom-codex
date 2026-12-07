@@ -63,7 +63,7 @@ The React Native client still has the existing inbox/completion sounds; this PR 
 npm test
 node --test react_native/test/*.test.mjs
 # With the Dart/Flutter dependencies installed:
-dart run flutter_client/test/timeline_receipts_test.dart
+dart --packages=flutter_client/.dart_tool/package_config.json flutter_client/test/timeline_receipts_test.dart
 # Existing full browser interaction fixture, after bundling:
 (cd react_native && node test/workspace.cjs)
 ```

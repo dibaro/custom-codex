@@ -55,9 +55,11 @@ class ChatRenderingTest {
                     if (args.item !== "reply" || args._thread !== "fixture") throw Error("Wrong chat file");
                     const pdf = args.outputPath === "/tmp/report.pdf";
                     if (!pdf && args.outputPath !== "/tmp/backup.custom") throw Error("Wrong output path");
+                    const bytes = pdf ? Uint8Array.from([37,80,68,70,45]) : new Uint8Array(100 * 1024 * 1024);
+                    if (!pdf) bytes[bytes.length - 1] = 17;
                     return window.customCodexFile(pdf ? "report.pdf" : "backup.custom",
                         pdf ? "application/pdf" : "application/octet-stream",
-                        Uint8Array.from(pdf ? [37,80,68,70,45] : [0,255,17]), false);
+                        bytes, false);
                 };
                 receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,signedIn:true,accountId:"test",username:"Test",
                     selected:{id:"fixture",title:"Download fixture"},entries:[{id:"reply",type:"agentMessage",
@@ -69,7 +71,7 @@ class ChatRenderingTest {
                 SystemClock.sleep(80)
             }
             val dir = File(ctx.cacheDir, "captured-photos").apply { mkdirs() }
-            for ((name, bytes) in listOf("report.pdf" to "%PDF-".toByteArray(), "backup.custom" to byteArrayOf(0,-1,17))) {
+            for ((name, size) in listOf("report.pdf" to 5L, "backup.custom" to 100L * 1024 * 1024)) {
                 val destination = File.createTempFile("output-", ".test", dir)
                 val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".apkprovider", destination)
                 val filter = android.content.IntentFilter(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -88,9 +90,16 @@ class ChatRenderingTest {
                             SystemClock.sleep(60)
                         }
                     }
-                    while (!destination.readBytes().contentEquals(bytes)) {
-                        assertTrue("Document picker should save " + name, SystemClock.elapsedRealtime() < until)
+                    val saveDeadline = SystemClock.elapsedRealtime() + 180000
+                    while (destination.length() != size) {
+                        assertTrue("Document picker should save " + name, SystemClock.elapsedRealtime() < saveDeadline)
                         SystemClock.sleep(50)
+                    }
+                    if (name == "report.pdf") assertArrayEquals("%PDF-".toByteArray(), destination.readBytes())
+                    else java.io.RandomAccessFile(destination, "r").use { file ->
+                        assertEquals(0, file.read())
+                        file.seek(size - 1)
+                        assertEquals(17, file.read())
                     }
                 } finally {
                     instrumentation.removeMonitor(monitor)

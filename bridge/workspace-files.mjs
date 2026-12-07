@@ -43,7 +43,7 @@ export async function executeFileOperation(context, input) {
   const encoded = Buffer.from(JSON.stringify(input)).toString('base64');
   const args = ['-I', '-c', script, ...encoded.match(/.{1,30000}/g)];
   const boundary = context.workspaceRoot;
-  const outputLimit = input.action === 'download' ? 12 * 1024 * 1024 : 4 * 1024 * 1024;
+  const outputLimit = 4 * 1024 * 1024;
   let stdout;
   if (boundary) {
     if (typeof context.call !== 'function') throw failure(503, 'The private workspace is unavailable.');

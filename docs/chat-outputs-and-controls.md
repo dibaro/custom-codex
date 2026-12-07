@@ -12,7 +12,7 @@ Local downloads require a current session and an exact source reference in
 the selected assistant item. The server obtains that item from the user's
 Codex runtime; paths supplied by the phone alone are insufficient. Regular
 users read inside their own container, limited to their workspace, temporary
-files and Codex artifacts. Symlinks and files over 8 MB are rejected. Public
+files and Codex artifacts. Symlinks and files over 100 MB are rejected. Public
 HTTPS image requests carry no server session and do not follow redirects.
 Up to two chat downloads run at once. Files are cached privately by the app;
 only an explicit Open grants a viewer temporary read access.

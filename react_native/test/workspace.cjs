@@ -499,6 +499,10 @@ const assert = require("node:assert/strict");
     const userText = page.getByText("Original follow-up", {exact: true});
     await userText.dblclick({position:{x:10,y:10}});
     assert.equal(await page.evaluate(() => getSelection().toString()), "Original");
+    const copyOwn = button("Copy message").last();
+    assert.equal(await copyOwn.innerText(), "");
+    await copyOwn.click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Original follow-up");
     assert.equal(await button("Copy answer").first().innerText(), "");
     for (const [label, expected] of [["Copy code", "const greeting = 'hello';"], ["Copy answer", history[1].items.find(item => item.id === "reply").text]]) {
       await button(label).first().click();

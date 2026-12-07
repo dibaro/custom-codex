@@ -691,7 +691,7 @@ export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
       {isCommand ? <CommandActivity entry={e} command={command} /> :
       <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
         {reply && (e.streaming ? <LiveDot label="Live response" style={{marginHorizontal:6}} /> : <BrandMark size={21} />)}
-        <Label variant="small" style={{ color: user ? c.userInk : c.ink }}>
+        <Label variant="small" style={{ color: user ? c.userInk : c.ink, ...(user && {marginEnd:"auto"}) }}>
         {{
           userMessage: "You",
           agentMessage: "Codex",
@@ -701,9 +701,10 @@ export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
           turnDiff: "Final changes",
         }[e.type] || e.type}
         </Label>
+        {user && !!e.text && <CopyButton iconOnly label="Copy message" text={e.text} />}
         {user && !!e.turn && edit && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Edit message" hitSlop={8}
-            onPress={() => edit(e)} style={{ marginStart: "auto", paddingHorizontal: 5 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Edit message"
+            onPress={() => edit(e)} style={{ minWidth:44, minHeight:44, alignItems:"center", justifyContent:"center" }}>
             <Label style={{ color: c.userInk, fontSize: 17 }}>✎</Label>
           </Pressable>
         )}

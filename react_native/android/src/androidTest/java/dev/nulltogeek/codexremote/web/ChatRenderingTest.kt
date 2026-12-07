@@ -377,7 +377,7 @@ class ChatRenderingTest {
             onView(withContentDescription("Edit message")).perform(click())
             onView(withContentDescription("Edited message")).check(matches(withText("Select a word here")))
             onView(withText("Cancel")).perform(click())
-            for ((button, expected) in listOf("Copy command" to "git status", "Copy answer" to "Here is **your answer**.")) {
+            for ((button, expected) in listOf("Copy message" to "Select a word here", "Copy command" to "git status", "Copy answer" to "Here is **your answer**.")) {
                 if (button == "Copy command") onView(withContentDescription("Command · git status")).perform(click())
                 onView(withContentDescription(button)).perform(click())
                 scenario.onActivity { activity ->

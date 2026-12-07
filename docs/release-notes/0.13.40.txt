@@ -1,0 +1,1 @@
+Open chat links in the browser and save chat files through the Android system picker.

@@ -1,0 +1,1 @@
+Allow answers to async chat questions while Codex Desktop is working. Restore downloads from paginated Desktop history.

@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {buffer} from 'node:stream/consumers';
 import {createDesktopRuntime,projectDesktopItem,readOnlyDesktopReader} from '../desktop-runtime.mjs';
+import {chatFile} from '../chat-files.mjs';
 
 const native='11111111-1111-4111-8111-111111111111';
 const envelope=(text,id=randomUUID())=>({id,type:'functionCallOutput',namespace:'codex_app',name:'send_message_to_thread',output:`<codex_delegation><source_thread_id>${native}</source_thread_id><input>${text}</input></codex_delegation>`});
@@ -13,7 +15,15 @@ async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSumma
  const state={threads:new Map([[native,{id:native,status:{type:'notLoaded'},turns:[{id:'old',status:'completed',items:[{id:'old-input',type:'userMessage',content:[{type:'text',text:'Hello'}]}]}]}]]),reads:[],sends:0,creates:0,status:'idle',queued:[]};
  const add=(id,text)=>state.threads.get(id).turns.push({id:randomUUID(),status:'completed',items:[envelope(text),{id:randomUUID(),type:'agentMessage',text:'Reply'}]});
  const options={stateDirectory:root,uploadDirectory:uploads,pollMs:10,ackAttempts:1,
- reader:{async call(method,params){state.reads.push(method);assert.ok(['thread/read','model/list'].includes(method));return method==='model/list'?{data:[]}:{thread:structuredClone(state.threads.get(params.threadId))};}},
+ reader:{async call(method,params){
+   state.reads.push(method);
+   if (method==='model/list') return {data:[]};
+   const thread=structuredClone(state.threads.get(params.threadId));
+   if (method==='thread/read') return {thread};
+   assert.equal(method,'thread/items/list');
+   const turn=thread.turns.find(turn=>turn.id===params.turnId);
+   return {data:turn.items.map(item=>({turnId:turn.id,item})),nextCursor:null};
+ }},
  tools:{async json(name){if(name==='list_threads')return {threads:nativeSummaryStatus===undefined?[]:[{kind:'codex',hostId:'local',id:native,status:nativeSummaryStatus,isUnread:true}]};assert.equal(name,'read_thread');return {thread:{status:{type:state.status}}};},async targetForCwd(){return {type:'projectless'};},async createChat(_target,prompt){state.creates++;if(fail)throw Error('timeout');const id=randomUUID();state.threads.set(id,{id,status:{type:'idle'},turns:[]});add(id,prompt);return id;},async tool(name,args){state.sends++;assert.equal(name,'send_message_to_thread');if(fail)throw Error('timeout');if(unrelated)state.threads.get(args.threadId).turns[0].items.push({id:randomUUID(),type:'commandExecution',command:'pwd'});if(delayEcho)state.queued.push(()=>add(args.threadId,args.prompt));else add(args.threadId,args.prompt);return {success:true};}},
  historyReader:()=>({data:[...state.threads.values()].map(t=>structuredClone(t)),nextCursor:null}),projectReader:()=>({projects:[],assignments:{}}),
  };const runtime=await createDesktopRuntime(options);
@@ -50,4 +60,27 @@ test('Desktop string and object statuses reach the project catalogue, events, an
     assert.ok(frames.some(frame=>frame.message?.method==='thread/status/changed' &&
       frame.message.params.threadId===native && frame.message.params.status.type==='active'));
   }
+});
+
+test('downloads a normalized file reference through the paginated Desktop reader', async t => {
+  const {runtime,state,root}=await fixture(t);
+  const {thread:alias}=await runtime.call('thread/start',{});
+  assert.deepEqual(await runtime.call('thread/items/list',{threadId:alias.id}),{data:[],nextCursor:null});
+  await runtime.call('turn/start',{...params(),threadId:alias.id});
+  const nativeThread=state.threads.get([...state.threads.keys()].at(-1));
+  const turn=nativeThread.turns[0], reply=turn.items.at(-1);
+  nativeThread.historyMode='paginated';
+  nativeThread.cwd=root;
+  reply.text='[Report]( report.pdf )';
+  const bytes=Buffer.from('%PDF-chat-file');
+  writeFileSync(path.join(root,'report.pdf'), bytes);
+  const ids={threadId:alias.id,turnId:turn.id,itemId:reply.id};
+  const digest=createHash('sha256').update('report.pdf').digest('hex');
+  for (const [input,byHash] of [[{source:'report.pdf'},false],[{file:digest},true]]) {
+    const result=await chatFile(runtime,{...ids,...input},byHash);
+    assert.equal(result.name,'report.pdf');
+    assert.deepEqual(await buffer(result.chunks),bytes);
+  }
+  assert.ok(state.reads.includes('thread/items/list'));
+  await assert.rejects(chatFile(runtime,{...ids,source:'other.pdf'}),{status:403});
 });

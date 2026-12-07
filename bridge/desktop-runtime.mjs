@@ -16,7 +16,7 @@ export function projectDesktopItem(item) {
 }
 const failure=(message,code=-32601)=>Object.assign(new Error(message),{rpcCode:code});
 const activeStatus=status=>['inProgress','in-progress','running'].includes(status) ? 'inProgress' : status;
-const READ_METHODS = new Set(['thread/read','thread/list','model/list','account/read','account/rateLimits/read']);
+const READ_METHODS = new Set(['thread/read','thread/list','thread/items/list','model/list','account/read','account/rateLimits/read']);
 export function readOnlyDesktopReader(reader) {
   return (method,params) => {
     if (!READ_METHODS.has(method)) throw failure('Independent Desktop reader is read-only');
@@ -236,6 +236,13 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
       }
       case 'thread/read':return read(id,params.includeTurns!==false);
       case 'thread/resume':checkOptions(params);return read(id,!params.excludeTurns);
+      case 'thread/items/list': {
+        const realId = nativeId(id);
+        if (!isThreadId(realId)) throw failure('Invalid chat id', -32602);
+        if (aliases[id] && !aliases[id].realId) return { data: [], nextCursor: null };
+        const page = await readerCall(method, { ...params, threadId: realId });
+        return { ...page, data: page.data.map(row => ({ ...row, item: projectDesktopItem(row.item) })) };
+      }
       case 'thread/turns/list':{const r=await read(id,true);const turns=[...(r.thread.turns??[])].reverse();const offset=Number(params.cursor??0);const limit=Math.min(100,Math.max(1,params.limit??20));return {data:turns.slice(offset,offset+limit),nextCursor:offset+limit<turns.length?String(offset+limit):null};}
       case 'thread/start':{checkOptions(params);const id=randomUUID();const projects=await readProjects();const project=params.projectId?projects.projects.find(p=>p.id===params.projectId):null;const cwd=params.cwd??project?.rootPaths?.[0];if(params.projectId&&!project)throw failure('Choose a saved Desktop project',-32602);aliases[id]={state:'draft',createdAt:Math.floor(Date.now()/1000),...(cwd?{cwd}:{}),...(params.model?{model:params.model}:{})};persist();return read(id,true);}
       case 'turn/start':{

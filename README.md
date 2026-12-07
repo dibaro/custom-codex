@@ -242,3 +242,7 @@ Original Custom Codex code and documentation are available under the
 [MIT License](LICENSE). Third-party components retain their own licenses;
 see [third-party notices](THIRD_PARTY_NOTICES.md). The license does not grant
 access to OpenAI services or change the terms of separately installed software.
+
+## Continue chats in a running Codex Desktop
+
+The optional [Desktop companion](docs/desktop-companion.md) connects the browser and Android UI to the same local Desktop chats, projects and working status. Standalone remains the default.

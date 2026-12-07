@@ -106,6 +106,7 @@ void emit() {
       'signingIn': s.signingIn,
       'connected': s.connected,
       'username': s.username,
+      'serverOrigin': s.signedIn ? s.bridge.origin : '',
       'accountId': s.user?['id'],
       'error': s.signInError,
       'notice': s.notice,

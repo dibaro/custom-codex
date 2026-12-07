@@ -1,9 +1,18 @@
+import dev.nulltogeek.codexremote.config.ServerOrigin
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+val codexServerOrigin = ServerOrigin.parse(
+    providers.gradleProperty("codexServerOrigin").getOrElse(ServerOrigin.DEFAULT_ORIGIN)
+)
+
 android {
+    buildFeatures { buildConfig = true }
+    sourceSets["main"].java.srcDir(rootProject.file("shared/server-origin/src/main/java"))
+    sourceSets["test"].java.srcDir(rootProject.file("shared/server-origin/src/test/java"))
     sourceSets["main"].java.srcDir(rootProject.file("shared/apk-updates/src/main/kotlin"))
     sourceSets["main"].java.srcDir(rootProject.file("flutter_client/android_web/src/main/java"))
     sourceSets["main"].res.srcDir(rootProject.file("flutter_client/android_web/src/main/res"))
@@ -21,8 +30,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 30
         targetSdk = 35
-        versionCode = 80
-        versionName = "0.13.32"
+        versionCode = 81
+        versionName = "0.13.33"
+        buildConfigField("String", "CODEX_SERVER_ORIGIN", "\"${codexServerOrigin.value()}\"")
     }
     System.getenv("CODEX_ANDROID_KEYSTORE")?.let {
         signingConfigs.getByName("debug").storeFile = file(it)
@@ -35,6 +45,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     implementation("com.facebook.react:react-android:0.79.7")

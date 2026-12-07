@@ -5,6 +5,7 @@ import { outputCitations } from "../../bridge/output-citations";
 import MarkdownIt from "markdown-it";
 import { common, createLowlight } from "lowlight";
 import { Label, Button, Card, Field, Row, Sheet, useColors } from "./ui";
+import { textDirection } from "./textDirection";
 import dart from "highlight.js/lib/languages/dart";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
 import { LiveCursor } from "./motion";
@@ -154,6 +155,8 @@ function Code({ token, cursor }) {
             fontSize: 13,
             lineHeight: 19,
             color: "#ebf5ea",
+            writingDirection: "ltr", textAlign: "left",
+            ...(Platform.OS === "web" && { direction: "ltr", unicodeBidi: "isolate" }),
           }}
         >
           {body}
@@ -207,6 +210,7 @@ function inline(tokens, c) {
           fontWeight: bold ? "bold" : undefined,
           fontStyle: em ? "italic" : undefined,
           fontFamily: code ? "monospace" : undefined,
+          ...(code && { writingDirection: "ltr", ...(Platform.OS === "web" && { direction: "ltr", unicodeBidi: "isolate" }) }),
           backgroundColor: code ? c.panel : undefined,
           color: href ? c.accent : undefined,
           textDecorationLine: href
@@ -253,7 +257,8 @@ function MarkdownTable({ rows, alignments, cursor }) {
                 <View key={col} role={web ? (r === 0 ? "columnheader" : "cell") : undefined}
                   style={{ width: minWidth + extra * weights[col] / totalWeight, paddingHorizontal: 10,
                     paddingVertical: 8, borderStartWidth: col > 0 ? 1 : 0, borderColor: c.border }}>
-                  <Label selectable style={{ fontWeight: r === 0 ? "700" : undefined, textAlign: alignments[col] }}>
+                  <Label selectable style={{ fontWeight: r === 0 ? "700" : undefined,
+                    ...(alignments[col] && { textAlign: alignments[col] }) }}>
                     {inline(cell.children || [], c)}
                     {r === rows.length - 1 && col === row.length - 1 && cursor}
                   </Label>
@@ -355,7 +360,9 @@ export const Markdown = React.memo(function Markdown({ text, live = false, pause
             key={i}
             selectable
             variant={heading ? "heading" : undefined}
-            style={{ paddingLeft: (list.length + quote) * 10 }}
+            style={{ ...textDirection(t.content),
+              paddingRight: textDirection(t.content).writingDirection === "rtl" ? (list.length + quote) * 10 : 0,
+              paddingLeft: textDirection(t.content).writingDirection === "ltr" ? (list.length + quote) * 10 : 0 }}
           >
             {prefix}
             {inline(t.children || [], c)}
@@ -667,6 +674,25 @@ function CommandActivity({ entry, command }) {
   );
 }
 
+export function ExecutionGroup({ entry, expanded, toggle, ...messageProps }) {
+  const c = useColors();
+  const running = entry.entries.some(item => item.commandRunning || item.streaming);
+  return <View testID="execution-group" style={{ gap: 7 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Execution details"
+      accessibilityState={{ expanded }} {...(Platform.OS === "web" && { "aria-expanded": expanded })} onPress={toggle}
+      style={({ pressed, hovered }) => ({ flexDirection: "row", alignItems: "center", gap: 8,
+        minHeight: 42, paddingHorizontal: 10, borderRadius: 10,
+        backgroundColor: pressed || hovered ? c.surface : c.panel })}>
+      <Label variant="muted">{expanded ? "⌄" : "›"}</Label>
+      <Label variant="small" style={{ flex: 1 }}>Execution details · {entry.entries.length}</Label>
+      {running && <LiveDot label="Execution in progress" />}
+    </Pressable>
+    {expanded && <View style={{ gap: 7, paddingStart: 10, borderStartWidth: 1, borderColor: c.border }}>
+      {entry.entries.map(item => <Message key={item.id} entry={item} {...messageProps} />)}
+    </View>}
+  </View>;
+}
+
 export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
   const [expanded, expand] = useState(false),
     c = useColors();
@@ -674,6 +700,7 @@ export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
   const reply = e.type === "agentMessage";
   const tool = !user && !reply;
   const isCommand = e.type === "commandExecution";
+  const isError = e.type === "error" || ["failed", "error"].includes(e.status);
   const command = Array.isArray(e.command) ? e.command.join(" ") : e.command;
   return (
     <View
@@ -708,7 +735,9 @@ export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
           </Pressable>
         )}
       </View>}
-      {isCommand ? null : tool ? (
+      {isCommand ? null : isError ? (
+        <Label selectable variant="error">{e.text || e.status}</Label>
+      ) : tool ? (
         <>
           {!!command && (
             <>

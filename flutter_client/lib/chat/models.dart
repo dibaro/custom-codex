@@ -25,6 +25,8 @@ String threadTitle(Json chat) {
 }
 
 String? projectFor(Json chat, List<Json> projects, Json assignments) {
+  if (assignments.containsKey(chat['id']) && assignments[chat['id']] == null)
+    return null;
   final assignment = assignments[chat['id']] ?? chat['projectId'];
   if (assignment is String && assignment.isNotEmpty) return assignment;
   for (final project in projects) {
@@ -235,6 +237,7 @@ class Timeline {
     entries[id] = Entry({
       'id': id,
       'type': 'userMessage',
+      'clientUserMessageId': id.split(':').last,
       'content': input,
       'deliveryStatus': 'Sending…',
     }, '');
@@ -282,16 +285,19 @@ class Timeline {
       if (entry == null) continue;
       _local[id] = previous._local[id]!;
       entries[id] = entry;
-      if (entry.turn.isNotEmpty) acceptMessage(id, entry.turn);
+      acceptMessage(id, entry.turn);
     }
   }
 
-  bool _matchesMessage(Entry local, Entry remote, String turn) =>
-      turn.isNotEmpty &&
-      remote.turn == turn &&
-      remote.type == 'userMessage' &&
-      !_local.containsKey(remote.id) &&
-      local.inputSignature == remote.inputSignature;
+  bool _matchesMessage(Entry local, Entry remote, String turn) {
+    if (remote.type != 'userMessage' || _local.containsKey(remote.id))
+      return false;
+    final receipt = str(remote.raw['clientUserMessageId']);
+    if (receipt.isNotEmpty) return receipt == local.raw['clientUserMessageId'];
+    return turn.isNotEmpty &&
+        remote.turn == turn &&
+        local.inputSignature == remote.inputSignature;
+  }
 
   void _putItem(Json raw, String turn) {
     final id = str(raw['id']);

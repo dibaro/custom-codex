@@ -39,7 +39,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private val pasteGrants = mutableMapOf<Int, ContentInfoCompat>()
     private val documents = ConcurrentHashMap<String, Uri>()
     private var serial = 0
-    private val origin = "https://codex.geeksun.ir"
+    private val origin = configuredServerOrigin()
     private val engine = "$origin/mobile/session.html"
 
     override fun startWorkspace() {
@@ -104,7 +104,12 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
             "/mobile/file_actions.js" -> "file_actions.js"
             else -> return null
         }
-        return WebResourceResponse(if (asset.endsWith(".js")) "application/javascript" else "text/html", "utf-8", assets.open(asset))
+        val content = if (asset == "session.html") {
+            assets.open(asset).bufferedReader(Charsets.UTF_8).use {
+                configuredSessionDocument(it.readText()).byteInputStream(Charsets.UTF_8)
+            }
+        } else assets.open(asset)
+        return WebResourceResponse(if (asset.endsWith(".js")) "application/javascript" else "text/html", "utf-8", content)
     }
 
     override fun pageReady(url: String) {

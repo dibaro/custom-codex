@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { mkdir, writeFile, copyFile, readFile } from "node:fs/promises";
-const out = "build/web";
+const out = process.env.CODEX_WEB_BUILD_DIRECTORY || "build/web";
 await mkdir(out, { recursive: true });
 const result = await build({
   entryPoints: ["index.web.jsx"],

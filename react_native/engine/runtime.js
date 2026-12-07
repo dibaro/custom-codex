@@ -203,3 +203,21 @@ window.addEventListener("message", (event) => {
       JSON.stringify({ state: JSON.stringify(workspaceSnapshot) }),
     );
 });
+
+// A suspended mobile tab may miss the retry timer. Re-open only the connection;
+// delivery receipts stay with the controller and no messages are sent again.
+let lastResumeAttempt = -Infinity;
+window.resumeWorkspace = async () => {
+  const state = workspaceSnapshot;
+  if (!state?.signedIn || state.connected || state.signingIn ||
+      typeof window.workspaceCommand !== "function" ||
+      document.visibilityState === "hidden" || Date.now() - lastResumeAttempt < 1000) return;
+  lastResumeAttempt = Date.now();
+  try { await window.codexDispatch("reconnect"); }
+  catch { /* The controller retains its retry/backoff and visible connection state. */ }
+};
+window.addEventListener("online", window.resumeWorkspace);
+window.addEventListener("pageshow", window.resumeWorkspace);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") window.resumeWorkspace();
+});

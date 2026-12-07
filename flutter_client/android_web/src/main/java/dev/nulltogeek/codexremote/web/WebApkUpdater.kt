@@ -21,6 +21,7 @@ import dev.nulltogeek.codexremote.apkInstallerIntent
 import dev.nulltogeek.codexremote.parseAppUpdate
 import dev.nulltogeek.codexremote.receiveAppUpdate
 import dev.nulltogeek.codexremote.verifyUpdateApk
+import dev.nulltogeek.codexremote.config.ServerOrigin
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -35,6 +36,7 @@ class WebApkUpdater @JvmOverloads constructor(
     saved: Bundle?,
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) {
+    private val server = ServerOrigin.parse(BuildConfig.CODEX_SERVER_ORIGIN)
     private val scope = MainScope()
     private val prefs = activity.getSharedPreferences("apk_updates", Activity.MODE_PRIVATE)
     private val cache = File(activity.cacheDir, "apk-updates")
@@ -263,7 +265,7 @@ class WebApkUpdater @JvmOverloads constructor(
     }
 
     private fun connect(filename: String): HttpURLConnection {
-        val connection = openConnection(URL("https://codex.geeksun.ir/downloads/$filename"))
+        val connection = openConnection(URL(server.downloadUrl(filename)))
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.connectTimeout = 10000
